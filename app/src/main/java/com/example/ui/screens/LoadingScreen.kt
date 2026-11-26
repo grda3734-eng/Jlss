@@ -196,7 +196,7 @@ fun LoadingScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "STRIKEZONE v1.0",
+                        text = "STRIKEZONE 1.0.0 BETA",
                         fontFamily = RajdhaniFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.sp,

@@ -8,6 +8,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
@@ -23,7 +24,11 @@ enum class PrimitiveShape {
     QUAD,
     RING,
     BLADE_CLIP_POINT,
-    BLADE_KATANA
+    BLADE_KATANA,
+    TAPERED_LIMB,
+    ARMOR_PLATE,
+    TAC_HEAD,
+    TAC_HELMET
 }
 
 enum class PartMaterialRole {
@@ -120,8 +125,25 @@ class PrimitiveLibrary {
         private set
     lateinit var bladeKatana: MeshVbo
         private set
+    lateinit var taperedLimb: MeshVbo
+        private set
+    lateinit var armorPlate: MeshVbo
+        private set
+    lateinit var tacHead: MeshVbo
+        private set
+    lateinit var tacHelmet: MeshVbo
+        private set
+
+    private var initialized = false
+
+    fun isInitialized(): Boolean = initialized
+
+    fun resetState() {
+        initialized = false
+    }
 
     fun init() {
+        if (initialized) return
         cube = MeshVbo(buildUnitCube())
         chamferCube = MeshVbo(buildBeveledCube(0.14f))
         wedge = MeshVbo(buildUnitWedge())
@@ -132,6 +154,11 @@ class PrimitiveLibrary {
         ring = MeshVbo(buildUnitRing(20, 10))
         bladeClipPoint = MeshVbo(buildClipPointBlade())
         bladeKatana = MeshVbo(buildKatanaBlade())
+        taperedLimb = MeshVbo(buildTaperedLimb(14))
+        armorPlate = MeshVbo(buildArmorPlate())
+        tacHead = MeshVbo(buildTacHead(16, 12))
+        tacHelmet = MeshVbo(buildTacHelmet(16))
+        initialized = true
     }
 
     fun get(shape: PrimitiveShape): MeshVbo = when (shape) {
@@ -145,9 +172,15 @@ class PrimitiveLibrary {
         PrimitiveShape.RING -> ring
         PrimitiveShape.BLADE_CLIP_POINT -> bladeClipPoint
         PrimitiveShape.BLADE_KATANA -> bladeKatana
+        PrimitiveShape.TAPERED_LIMB -> taperedLimb
+        PrimitiveShape.ARMOR_PLATE -> armorPlate
+        PrimitiveShape.TAC_HEAD -> tacHead
+        PrimitiveShape.TAC_HELMET -> tacHelmet
     }
 
     fun release() {
+        if (!initialized) return
+        initialized = false
         cube.release()
         chamferCube.release()
         wedge.release()
@@ -158,6 +191,10 @@ class PrimitiveLibrary {
         ring.release()
         bladeClipPoint.release()
         bladeKatana.release()
+        taperedLimb.release()
+        armorPlate.release()
+        tacHead.release()
+        tacHelmet.release()
     }
 
     companion object {
@@ -608,6 +645,282 @@ class PrimitiveLibrary {
                  0.5f,  0.5f, 0f, 0f, 0f, 1f, 1f, 0f,
                 -0.5f,  0.5f, 0f, 0f, 0f, 1f, 0f, 0f
             )
+        }
+
+        /**
+         * Organic tapered anatomical limb capsule in [-0.5, +0.5]^3 along Y.
+         * Fuller muscular contour in upper-mid section (+0.15) tapering toward ankle/wrist (-0.5).
+         */
+        fun buildTaperedLimb(slices: Int = 14): FloatArray {
+            val ys = floatArrayOf(-0.50f, -0.46f, -0.34f, -0.06f, 0.18f, 0.38f, 0.47f, 0.50f)
+            val rx = floatArrayOf( 0.00f,  0.30f,  0.38f,  0.43f, 0.49f, 0.48f, 0.34f, 0.00f)
+            val rz = floatArrayOf( 0.00f,  0.31f,  0.40f,  0.45f, 0.50f, 0.49f, 0.35f, 0.00f)
+            val stacks = ys.size - 1
+            val list = ArrayList<Float>(stacks * slices * 6 * 8)
+
+            fun emitVert(x: Float, y: Float, z: Float, nx: Float, ny: Float, nz: Float, u: Float, v: Float) {
+                val len = max(1e-5f, sqrt(nx * nx + ny * ny + nz * nz))
+                list.add(x); list.add(y); list.add(z)
+                list.add(nx / len); list.add(ny / len); list.add(nz / len)
+                list.add(u); list.add(v)
+            }
+
+            fun ringPt(stack: Int, slice: Int): FloatArray {
+                val th = (slice.toFloat() / slices) * 2f * PI.toFloat()
+                val ct = cos(th); val st = sin(th)
+                val x = rx[stack] * ct
+                val y = ys[stack]
+                val z = rz[stack] * st
+                val ny = when (stack) {
+                    0 -> -1f
+                    ys.lastIndex -> 1f
+                    1 -> -0.55f
+                    ys.lastIndex - 1 -> 0.55f
+                    else -> 0f
+                }
+                val nx = if (rx[stack] > 0.01f) ct else 0f
+                val nz = if (rz[stack] > 0.01f) st else 0f
+                return floatArrayOf(x, y, z, nx, ny, nz)
+            }
+
+            for (s in 0 until stacks) {
+                val v0 = 1f - (ys[s] + 0.5f)
+                val v1 = 1f - (ys[s + 1] + 0.5f)
+                for (j in 0 until slices) {
+                    val u0 = j.toFloat() / slices
+                    val u1 = (j + 1).toFloat() / slices
+                    val p00 = ringPt(s, j)
+                    val p10 = ringPt(s, j + 1)
+                    val p11 = ringPt(s + 1, j + 1)
+                    val p01 = ringPt(s + 1, j)
+                    emitVert(p00[0], p00[1], p00[2], p00[3], p00[4], p00[5], u0, v0)
+                    emitVert(p11[0], p11[1], p11[2], p11[3], p11[4], p11[5], u1, v1)
+                    emitVert(p10[0], p10[1], p10[2], p10[3], p10[4], p10[5], u1, v0)
+                    emitVert(p00[0], p00[1], p00[2], p00[3], p00[4], p00[5], u0, v0)
+                    emitVert(p01[0], p01[1], p01[2], p01[3], p01[4], p01[5], u0, v1)
+                    emitVert(p11[0], p11[1], p11[2], p11[3], p11[4], p11[5], u1, v1)
+                }
+            }
+            return list.toFloatArray()
+        }
+
+        /**
+         * Sculpted athletic V-taper torso / SAPI plate carrier shell in [-0.5, +0.5]^3.
+         * Narrower waist at bottom, broad chest/pecs & shoulders at upper chest, beveled collarbone taper.
+         */
+        fun buildArmorPlate(): FloatArray {
+            data class Ring(val y: Float, val w: Float, val df: Float, val db: Float, val bevelF: Float)
+            val rings = listOf(
+                Ring(-0.50f, 0.36f, 0.34f, 0.34f, 0.24f),
+                Ring(-0.22f, 0.40f, 0.42f, 0.40f, 0.30f),
+                Ring( 0.08f, 0.47f, 0.49f, 0.45f, 0.34f),
+                Ring( 0.30f, 0.50f, 0.50f, 0.46f, 0.35f),
+                Ring( 0.44f, 0.44f, 0.42f, 0.42f, 0.28f),
+                Ring( 0.50f, 0.30f, 0.30f, 0.30f, 0.20f)
+            )
+            fun perimeter(r: Ring): Array<FloatArray> {
+                val w = r.w; val m = r.w * 0.72f; val df = r.df; val db = r.db; val bf = r.bevelF
+                return arrayOf(
+                    floatArrayOf( 0f, r.y,  df),          // 0 front center chest
+                    floatArrayOf( m,  r.y,  bf),          // 1 front right pec
+                    floatArrayOf( w,  r.y,  0.14f),       // 2 right front rib
+                    floatArrayOf( w,  r.y, -0.16f),       // 3 right back lat
+                    floatArrayOf( m,  r.y, -db * 0.85f),  // 4 back right shoulder
+                    floatArrayOf( 0f, r.y, -db),          // 5 spine center
+                    floatArrayOf(-m,  r.y, -db * 0.85f),  // 6 back left shoulder
+                    floatArrayOf(-w,  r.y, -0.16f),       // 7 left back lat
+                    floatArrayOf(-w,  r.y,  0.14f),       // 8 left front rib
+                    floatArrayOf(-m,  r.y,  bf)           // 9 front left pec
+                )
+            }
+
+            val list = ArrayList<Float>(1024)
+            fun emitTri(p0: FloatArray, u0: Float, v0: Float, p1: FloatArray, u1: Float, v1: Float, p2: FloatArray, u2: Float, v2: Float) {
+                val ux = p1[0] - p0[0]; val uy = p1[1] - p0[1]; val uz = p1[2] - p0[2]
+                val vx = p2[0] - p0[0]; val vy = p2[1] - p0[1]; val vz = p2[2] - p0[2]
+                var nx = uy * vz - uz * vy
+                var ny = uz * vx - ux * vz
+                var nz = ux * vy - uy * vx
+                val len = max(1e-6f, sqrt(nx * nx + ny * ny + nz * nz))
+                nx /= len; ny /= len; nz /= len
+                val pts = arrayOf(p0, p1, p2)
+                val uvs = floatArrayOf(u0, v0, u1, v1, u2, v2)
+                for (k in 0..2) {
+                    list.add(pts[k][0]); list.add(pts[k][1]); list.add(pts[k][2])
+                    list.add(nx); list.add(ny); list.add(nz)
+                    list.add(uvs[k * 2]); list.add(uvs[k * 2 + 1])
+                }
+            }
+
+            val nSeg = 10
+            for (s in 0 until rings.size - 1) {
+                val r0 = perimeter(rings[s])
+                val r1 = perimeter(rings[s + 1])
+                val v0 = 1f - (rings[s].y + 0.5f)
+                val v1 = 1f - (rings[s + 1].y + 0.5f)
+                for (j in 0 until nSeg) {
+                    val jn = (j + 1) % nSeg
+                    val u0 = j.toFloat() / nSeg
+                    val u1 = (j + 1).toFloat() / nSeg
+                    // Counter-clockwise outward winding
+                    emitTri(r0[j], u0, v0, r0[jn], u1, v0, r1[jn], u1, v1)
+                    emitTri(r0[j], u0, v0, r1[jn], u1, v1, r1[j], u0, v1)
+                }
+            }
+            // Bottom cap (-Y) & Top cap (+Y)
+            val bot = perimeter(rings.first())
+            val top = perimeter(rings.last())
+            val botCenter = floatArrayOf(0f, rings.first().y, 0f)
+            val topCenter = floatArrayOf(0f, rings.last().y, 0f)
+            for (j in 0 until nSeg) {
+                val jn = (j + 1) % nSeg
+                emitTri(botCenter, 0.5f, 0.5f, bot[jn], 0.9f, 0.1f, bot[j], 0.1f, 0.1f)
+                emitTri(topCenter, 0.5f, 0.5f, top[j], 0.1f, 0.9f, top[jn], 0.9f, 0.9f)
+            }
+            return list.toFloatArray()
+        }
+
+        /**
+         * Sculpted human head + jawline + subtle brow/nose ridge in [-0.5, +0.5]^3.
+         * Maps front face (+Z) cleanly to [0..1] UVs so skullMaskTex/faceMaskTex project sharply onto the face.
+         */
+        fun buildTacHead(slices: Int = 16, stacks: Int = 12): FloatArray {
+            val d = FloatArray(stacks * slices * 6 * 8)
+            var idx = 0
+            fun evalPos(phi: Float, theta: Float): FloatArray {
+                val y = cos(phi) * 0.50f
+                val r = sin(phi)
+                var x = r * sin(theta) * 0.45f
+                var z = r * cos(theta) * 0.48f
+                // Jaw taper on lower front half
+                if (y < 0.02f) {
+                    val jawT = ((-y + 0.02f) / 0.52f).coerceIn(0f, 1f)
+                    x *= (1f - 0.34f * jawT)
+                    if (z > 0f) {
+                        z *= (1f - 0.10f * jawT)
+                        // Subtle chin prominence
+                        if (abs(sin(theta)) < 0.45f && y < -0.18f) z += 0.03f
+                    } else {
+                        z *= (1f - 0.25f * jawT)
+                    }
+                }
+                // Subtle brow & nose bridge contour on front (+Z)
+                if (z > 0.15f && abs(sin(theta)) < 0.32f && y in -0.14f..0.14f) {
+                    val bridge = (1f - abs(sin(theta)) / 0.32f) * (1f - abs(y) / 0.14f)
+                    z += bridge * 0.045f
+                }
+                return floatArrayOf(x, y, z)
+            }
+
+            fun emit(p: FloatArray) {
+                val len = max(1e-5f, sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]))
+                val u: Float
+                val v: Float
+                if (p[2] > -0.02f) {
+                    u = (0.50f + p[0] * 1.18f).coerceIn(0.05f, 0.95f)
+                    v = (0.48f - p[1] * 1.04f).coerceIn(0.04f, 0.96f)
+                } else {
+                    // Back/top of balaclava samples corner solid knit region
+                    u = 0.03f
+                    v = 0.03f
+                }
+                d[idx++] = p[0]; d[idx++] = p[1]; d[idx++] = p[2]
+                d[idx++] = p[0] / len; d[idx++] = p[1] / len; d[idx++] = p[2] / len
+                d[idx++] = u; d[idx++] = v
+            }
+
+            for (i in 0 until stacks) {
+                val phi0 = PI.toFloat() * i / stacks
+                val phi1 = PI.toFloat() * (i + 1) / stacks
+                for (j in 0 until slices) {
+                    val th0 = 2f * PI.toFloat() * j / slices
+                    val th1 = 2f * PI.toFloat() * (j + 1) / slices
+                    val p00 = evalPos(phi0, th0)
+                    val p10 = evalPos(phi1, th0)
+                    val p11 = evalPos(phi1, th1)
+                    val p01 = evalPos(phi0, th1)
+                    // Counter-clockwise outward winding for x=r*sin(th), z=r*cos(th)
+                    emit(p00); emit(p10); emit(p11)
+                    emit(p00); emit(p11); emit(p01)
+                }
+            }
+            return d
+        }
+
+        /**
+         * Sculpted Ops-Core FAST high-cut tactical ballistic helmet shell in [-0.5, +0.5]^3.
+         * Thick closed shell with brow lip (+Z), high-cut ear cutouts (±X), and lower rear nape guard (-Z).
+         */
+        fun buildTacHelmet(slices: Int = 16): FloatArray {
+            val stacks = 5
+            val list = ArrayList<Float>(stacks * slices * 12 * 8)
+
+            fun rimY(theta: Float): Float {
+                val cz = cos(theta) // +1 front, -1 back
+                val ax = abs(sin(theta)) // 1 sides (ears)
+                // Brow around -0.02, high-cut above ears (+0.08), nape drops to -0.34 at back
+                val earCut = ax * ax * 0.13f
+                val napeDrop = if (cz < 0f) (-cz) * 0.30f else 0f
+                return (-0.03f + earCut - napeDrop).coerceIn(-0.36f, 0.14f)
+            }
+
+            fun shellPt(stackFrac: Float, theta: Float, inner: Boolean): FloatArray {
+                val bottomY = rimY(theta)
+                val topY = if (inner) 0.44f else 0.50f
+                val y = bottomY + (topY - bottomY) * stackFrac
+                val phi = (1f - stackFrac) * (PI.toFloat() * 0.52f)
+                val radScale = if (inner) 0.87f else 1.0f
+                val r = sin(phi) * 0.50f * radScale
+                val x = r * sin(theta) * 0.94f
+                val z = r * cos(theta) * 1.04f - (1f - stackFrac) * 0.02f
+                val nx = (if (inner) -1f else 1f) * sin(phi) * sin(theta)
+                val ny = (if (inner) -1f else 1f) * cos(phi)
+                val nz = (if (inner) -1f else 1f) * sin(phi) * cos(theta)
+                return floatArrayOf(x, y, z, nx, ny, nz)
+            }
+
+            fun emitVert(p: FloatArray, u: Float, v: Float) {
+                val len = max(1e-5f, sqrt(p[3] * p[3] + p[4] * p[4] + p[5] * p[5]))
+                list.add(p[0]); list.add(p[1]); list.add(p[2])
+                list.add(p[3] / len); list.add(p[4] / len); list.add(p[5] / len)
+                list.add(u); list.add(v)
+            }
+
+            for (s in 0 until stacks) {
+                val f0 = s.toFloat() / stacks
+                val f1 = (s + 1).toFloat() / stacks
+                for (j in 0 until slices) {
+                    val th0 = 2f * PI.toFloat() * j / slices
+                    val th1 = 2f * PI.toFloat() * (j + 1) / slices
+                    val u0 = j.toFloat() / slices; val u1 = (j + 1).toFloat() / slices
+                    // Outer dome
+                    val o00 = shellPt(f0, th0, false); val o10 = shellPt(f1, th0, false)
+                    val o11 = shellPt(f1, th1, false); val o01 = shellPt(f0, th1, false)
+                    emitVert(o00, u0, f0); emitVert(o01, u1, f0); emitVert(o11, u1, f1)
+                    emitVert(o00, u0, f0); emitVert(o11, u1, f1); emitVert(o10, u0, f1)
+
+                    // Inner dome (reversed winding)
+                    val i00 = shellPt(f0, th0, true); val i10 = shellPt(f1, th0, true)
+                    val i11 = shellPt(f1, th1, true); val i01 = shellPt(f0, th1, true)
+                    emitVert(i00, u0, f0); emitVert(i11, u1, f1); emitVert(i01, u1, f0)
+                    emitVert(i00, u0, f0); emitVert(i10, u0, f1); emitVert(i11, u1, f1)
+                }
+            }
+
+            // Bottom rim seal connecting outer(f=0) and inner(f=0)
+            for (j in 0 until slices) {
+                val th0 = 2f * PI.toFloat() * j / slices
+                val th1 = 2f * PI.toFloat() * (j + 1) / slices
+                val o0 = shellPt(0f, th0, false); val o1 = shellPt(0f, th1, false)
+                val i0 = shellPt(0f, th0, true); val i1 = shellPt(0f, th1, true)
+                o0[3] = 0f; o0[4] = -1f; o0[5] = 0f
+                o1[3] = 0f; o1[4] = -1f; o1[5] = 0f
+                i0[3] = 0f; i0[4] = -1f; i0[5] = 0f
+                i1[3] = 0f; i1[4] = -1f; i1[5] = 0f
+                emitVert(o0, 0.2f, 0.2f); emitVert(i0, 0.2f, 0.8f); emitVert(i1, 0.8f, 0.8f)
+                emitVert(o0, 0.2f, 0.2f); emitVert(i1, 0.8f, 0.8f); emitVert(o1, 0.8f, 0.2f)
+            }
+            return list.toFloatArray()
         }
     }
 }

@@ -5,7 +5,9 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import com.example.model.MeleeId
 import com.example.model.WeaponId
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.max
@@ -34,12 +36,27 @@ class SoundEngine {
 
     private var mixerThread: Thread? = null
     private val activeVoices = CopyOnWriteArrayList<ActiveVoice>()
-    private val soundCache = HashMap<String, FloatArray>()
+    private val soundCache = ConcurrentHashMap<String, FloatArray>()
+    private val prebakeStarted = AtomicBoolean(false)
     private val rng = Random(42)
     private var stepParity = 0
 
     init {
-        prebakeCoreSounds()
+        startPrebakeAsync()
+    }
+
+    private fun startPrebakeAsync() {
+        if (!prebakeStarted.compareAndSet(false, true)) return
+        Thread({
+            try {
+                prebakeCoreSounds()
+            } catch (_: Throwable) {
+            }
+        }, "StrikeZoneSoundPrebake").apply {
+            isDaemon = true
+            priority = Thread.NORM_PRIORITY - 1
+            start()
+        }
     }
 
     fun isMuted(): Boolean = muted

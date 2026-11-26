@@ -35,6 +35,14 @@ class TextureStore {
     var sleeveTex = 0
     var gloveTex = 0
     var fleshTex = 0
+    var forearmSkinTex = 0
+    var multicamTex = 0
+    var urbanCamoTex = 0
+    var molleVestTex = 0
+    var skullMaskTex = 0
+    var halfMaskTex = 0
+    var visorReflectTex = 0
+    var combatBootTex = 0
     var watchDialTex = 0
     var whiteTex = 0
     var contactShadowTex = 0
@@ -45,84 +53,156 @@ class TextureStore {
 
     private var noiseLut: ByteArray? = null
 
-    fun initAll() {
+    fun resetState() {
+        mapTextures.clear()
+        skinTextures.clear()
+        allOwnedTextures.clear()
+        gunMetalTex = 0
+        chromeSteelTex = 0
+        damascusBladeTex = 0
+        paracordWrapTex = 0
+        opticLensTex = 0
+        carbonFiberTex = 0
+        brassTex = 0
+        polymerTex = 0
+        woodOakTex = 0
+        sleeveTex = 0
+        gloveTex = 0
+        fleshTex = 0
+        forearmSkinTex = 0
+        multicamTex = 0
+        urbanCamoTex = 0
+        molleVestTex = 0
+        skullMaskTex = 0
+        halfMaskTex = 0
+        visorReflectTex = 0
+        combatBootTex = 0
+        watchDialTex = 0
+        whiteTex = 0
+        contactShadowTex = 0
+        muzzleFlashTex = 0
+        smokePuffTex = 0
+    }
+
+    fun initMinimal() {
+        if (whiteTex == 0) {
+            whiteTex = createSolidTexture(0xFFFFFFFF.toInt())
+        }
+    }
+
+    fun initWeaponTextures() {
+        initMinimal()
         ensureNoiseLut()
-        whiteTex = createSolidTexture(0xFFFFFFFF.toInt())
         gunMetalTex = uploadBitmap(genBrushedMetal(256, base = 0xFF4F5762.toInt()), repeat = true)
         chromeSteelTex = uploadBitmap(genChromeSteel(256), repeat = true)
         damascusBladeTex = uploadBitmap(genDamascusSteel(256), repeat = false)
         paracordWrapTex = uploadBitmap(genParacordWrap(128), repeat = true)
-        opticLensTex = uploadBitmap(genOpticLens(128), repeat = false)
+        opticLensTex = uploadBitmap(genOpticLens(128), repeat = false, generateMipmaps = false)
         carbonFiberTex = uploadBitmap(genCarbonWeave(128), repeat = true)
         brassTex = uploadBitmap(genMachinedBrass(128), repeat = true)
         polymerTex = uploadBitmap(genPolymerGrip(128), repeat = true)
         woodOakTex = uploadBitmap(genWood(256, 0xFF7D502F.toInt(), 0xFF472711.toInt()), repeat = true)
-        sleeveTex = uploadBitmap(genTacticalCamoFabric(256), repeat = true)
-        gloveTex = uploadBitmap(genTacticalGlove(128), repeat = true)
-        fleshTex = uploadBitmap(genNoiseTint(64, 0xFFE3B9A3.toInt(), 9), repeat = true)
-        watchDialTex = uploadBitmap(genWatchDial(128), repeat = false)
-        contactShadowTex = uploadBitmap(genRadialShadow(128), repeat = false)
-        muzzleFlashTex = uploadBitmap(genStarburstFlash(128), repeat = false)
-        smokePuffTex = uploadBitmap(genSmokePuff(128), repeat = false)
 
         skinTextures[SkinId.MATTE_BLACK] = carbonFiberTex
         skinTextures[SkinId.GOLD] = uploadBitmap(genGoldCamo(256), repeat = true)
         skinTextures[SkinId.RED_TIGER] = uploadBitmap(genRedTiger(256), repeat = true)
         skinTextures[SkinId.CYBER_NEON] = uploadBitmap(genCyberNeon(256), repeat = true)
+    }
 
-        mapTextures[MatTag.ASPHALT] = uploadBitmap(genAsphalt(256), repeat = true)
-        mapTextures[MatTag.GRASS] = uploadBitmap(genGrass(256), repeat = true)
-        mapTextures[MatTag.CURB] = uploadBitmap(genConcrete(256, 0xFF7A8087.toInt(), 18), repeat = true)
-        mapTextures[MatTag.BLUE_STUCCO] = uploadBitmap(genStucco(256, 0xFF3E8BC2.toInt(), 18), repeat = true)
-        mapTextures[MatTag.YELLOW_STUCCO] = uploadBitmap(genStucco(256, 0xFFD9AE48.toInt(), 18), repeat = true)
-        mapTextures[MatTag.PLASTER] = uploadBitmap(genStucco(256, 0xFFE0DBD2.toInt(), 14), repeat = true)
-        mapTextures[MatTag.OAK_FLOOR] = woodOakTex
-        mapTextures[MatTag.BRICK] = uploadBitmap(genBrick(256), repeat = true)
-        mapTextures[MatTag.ROOF] = uploadBitmap(genCorrugatedRoof(256, 0xFF4F5864.toInt()), repeat = true)
-        mapTextures[MatTag.WOOD] = woodOakTex
-        mapTextures[MatTag.TRIM_WHITE] = uploadBitmap(genStucco(128, 0xFFEBF0F5.toInt(), 8), repeat = true)
-        mapTextures[MatTag.WINDOW] = uploadBitmap(genWindowGlass(128), repeat = false)
-        mapTextures[MatTag.BARREL_RED] = uploadBitmap(genBarrel(128, 0xFFB92626.toInt(), 0xFFF3F6FA.toInt()), repeat = false)
-        mapTextures[MatTag.BARREL_BLUE] = uploadBitmap(genBarrel(128, 0xFF2163A5.toInt(), 0xFFF3F6FA.toInt()), repeat = false)
-        mapTextures[MatTag.BARREL_HAZARD] = uploadBitmap(genHazard(128), repeat = true)
-        mapTextures[MatTag.DOCK_CONCRETE] = uploadBitmap(genConcrete(256, 0xFF5D646D.toInt(), 22), repeat = true)
-        mapTextures[MatTag.CONTAINER_RED] = uploadBitmap(genContainer(256, 0xFFA82C26.toInt()), repeat = true)
-        mapTextures[MatTag.CONTAINER_BLUE] = uploadBitmap(genContainer(256, 0xFF255992.toInt()), repeat = true)
-        mapTextures[MatTag.CONTAINER_YELLOW] = uploadBitmap(genContainer(256, 0xFFC89122.toInt()), repeat = true)
-        mapTextures[MatTag.CONTAINER_GREEN] = uploadBitmap(genContainer(256, 0xFF2D764A.toInt()), repeat = true)
-        mapTextures[MatTag.STEEL] = uploadBitmap(genBrushedMetal(256, base = 0xFF66707C.toInt()), repeat = true)
-        mapTextures[MatTag.TREADPLATE] = uploadBitmap(genTreadplate(256), repeat = true)
-        mapTextures[MatTag.HAZARD] = mapTextures.getValue(MatTag.BARREL_HAZARD)
-        mapTextures[MatTag.CONCRETE_WALL] = uploadBitmap(genConcrete(256, 0xFF8C8F8D.toInt(), 20), repeat = true)
-        mapTextures[MatTag.TILE] = uploadBitmap(genTile(256), repeat = true)
-        mapTextures[MatTag.WATER] = uploadBitmap(genWater(128), repeat = true)
-        mapTextures[MatTag.SANDSTONE] = uploadBitmap(genSandstone(256), repeat = true)
-        mapTextures[MatTag.TERRACOTTA] = uploadBitmap(genStucco(256, 0xFFB86A4B.toInt(), 22), repeat = true)
-        mapTextures[MatTag.AWNING_BLUE] = uploadBitmap(genAwning(128, 0xFF2563EB.toInt()), repeat = true)
-        mapTextures[MatTag.AWNING_RED] = uploadBitmap(genAwning(128, 0xFFDC2626.toInt()), repeat = true)
-        mapTextures[MatTag.TARGET_RED] = uploadBitmap(genTarget(128), repeat = false)
-        mapTextures[MatTag.NUKETOWN_SIGN] = uploadBitmap(genNuketownSign(256, 128), repeat = false)
-        mapTextures[MatTag.BUS_YELLOW] = uploadBitmap(genSchoolBusPanel(256), repeat = true)
-        mapTextures[MatTag.CAR_TEAL] = uploadBitmap(genCarBodyPaint(256, 0xFF1D8394.toInt(), 0xFF39AEC0.toInt()), repeat = true)
-        mapTextures[MatTag.CAR_RED] = uploadBitmap(genCarBodyPaint(256, 0xFFB4242A.toInt(), 0xFFDC454B.toInt()), repeat = true)
-        mapTextures[MatTag.MILITARY_GREEN] = uploadBitmap(genMilitaryArmor(256), repeat = true)
-        mapTextures[MatTag.TIRE_BLACK] = uploadBitmap(genTireTread(128), repeat = true)
-        mapTextures[MatTag.GLASS_DARK] = uploadBitmap(genTintedWindshield(128), repeat = false)
-        mapTextures[MatTag.STRIPE_GOLD] = mapTextures.getValue(MatTag.BARREL_HAZARD)
+    fun initCharacterAndVfxTextures() {
+        initMinimal()
+        ensureNoiseLut()
+        multicamTex = uploadBitmap(genMulticamUniform(256), repeat = true)
+        urbanCamoTex = uploadBitmap(genUrbanDigitalCamo(256), repeat = true)
+        molleVestTex = uploadBitmap(genMolleVest(256), repeat = true)
+        skullMaskTex = uploadBitmap(genGhostSkullBalaclava(256), repeat = false)
+        halfMaskTex = uploadBitmap(genTacticalHalfMask(256), repeat = false)
+        visorReflectTex = uploadBitmap(genBallisticVisor(128), repeat = false, generateMipmaps = false)
+        combatBootTex = uploadBitmap(genCombatBoot(128), repeat = true)
+        forearmSkinTex = uploadBitmap(genForearmSkin(128), repeat = true)
+        sleeveTex = multicamTex
+        gloveTex = uploadBitmap(genTacticalGlove(128), repeat = true)
+        fleshTex = forearmSkinTex
+        watchDialTex = uploadBitmap(genWatchDial(128), repeat = false, generateMipmaps = false)
+        contactShadowTex = uploadBitmap(genRadialShadow(128), repeat = false, generateMipmaps = false)
+        muzzleFlashTex = uploadBitmap(genStarburstFlash(128), repeat = false, generateMipmaps = false)
+        smokePuffTex = uploadBitmap(genSmokePuff(128), repeat = false, generateMipmaps = false)
+    }
 
-        // New rich material tags
-        mapTextures[MatTag.CHROME] = chromeSteelTex
-        mapTextures[MatTag.CAR_GRILLE] = uploadBitmap(genCarGrille(128), repeat = true)
-        mapTextures[MatTag.HEADLIGHT] = uploadBitmap(genHeadlight(128), repeat = false)
-        mapTextures[MatTag.TAILLIGHT] = uploadBitmap(genTaillight(128), repeat = false)
-        mapTextures[MatTag.WHEEL_RIM] = uploadBitmap(genAlloyWheelRim(128), repeat = false)
-        mapTextures[MatTag.WOOD_CRATE] = uploadBitmap(genWoodCrate(256), repeat = false)
-        mapTextures[MatTag.SANDBAG] = uploadBitmap(genSandbag(128), repeat = true)
-        mapTextures[MatTag.STONE_PAVING] = uploadBitmap(genStonePaving(256), repeat = true)
-        mapTextures[MatTag.DOOR_WOOD] = uploadBitmap(genWoodDoor(128), repeat = false)
-        mapTextures[MatTag.METAL_SHUTTER] = uploadBitmap(genMetalShutter(128), repeat = true)
-        mapTextures[MatTag.AC_UNIT] = uploadBitmap(genAcUnit(128), repeat = false)
-        mapTextures[MatTag.CANVAS_OLIVE] = uploadBitmap(genCanvasOlive(128), repeat = true)
+    fun ensureMapTexturesFor(tags: Collection<MatTag>) {
+        if (tags.isEmpty()) return
+        ensureNoiseLut()
+        for (tag in tags) {
+            if (mapTextures.containsKey(tag)) continue
+            val texId = when (tag) {
+                MatTag.ASPHALT -> uploadBitmap(genAsphalt(256), repeat = true)
+                MatTag.GRASS -> uploadBitmap(genGrass(256), repeat = true)
+                MatTag.CURB -> uploadBitmap(genConcrete(256, 0xFF7A8087.toInt(), 18), repeat = true)
+                MatTag.BLUE_STUCCO -> uploadBitmap(genStucco(256, 0xFF3E8BC2.toInt(), 18), repeat = true)
+                MatTag.YELLOW_STUCCO -> uploadBitmap(genStucco(256, 0xFFD9AE48.toInt(), 18), repeat = true)
+                MatTag.PLASTER -> uploadBitmap(genStucco(256, 0xFFE0DBD2.toInt(), 14), repeat = true)
+                MatTag.OAK_FLOOR, MatTag.WOOD -> {
+                    if (woodOakTex == 0) woodOakTex = uploadBitmap(genWood(256, 0xFF7D502F.toInt(), 0xFF472711.toInt()), repeat = true)
+                    woodOakTex
+                }
+                MatTag.BRICK -> uploadBitmap(genBrick(256), repeat = true)
+                MatTag.ROOF -> uploadBitmap(genCorrugatedRoof(256, 0xFF4F5864.toInt()), repeat = true)
+                MatTag.TRIM_WHITE -> uploadBitmap(genStucco(128, 0xFFEBF0F5.toInt(), 8), repeat = true)
+                MatTag.WINDOW -> uploadBitmap(genWindowGlass(128), repeat = false, generateMipmaps = false)
+                MatTag.BARREL_RED -> uploadBitmap(genBarrel(128, 0xFFB92626.toInt(), 0xFFF3F6FA.toInt()), repeat = false)
+                MatTag.BARREL_BLUE -> uploadBitmap(genBarrel(128, 0xFF2163A5.toInt(), 0xFFF3F6FA.toInt()), repeat = false)
+                MatTag.BARREL_HAZARD, MatTag.HAZARD, MatTag.STRIPE_GOLD -> {
+                    val haz = mapTextures[MatTag.BARREL_HAZARD] ?: uploadBitmap(genHazard(128), repeat = true).also {
+                        mapTextures[MatTag.BARREL_HAZARD] = it
+                    }
+                    haz
+                }
+                MatTag.DOCK_CONCRETE -> uploadBitmap(genConcrete(256, 0xFF5D646D.toInt(), 22), repeat = true)
+                MatTag.CONTAINER_RED -> uploadBitmap(genContainer(256, 0xFFA82C26.toInt()), repeat = true)
+                MatTag.CONTAINER_BLUE -> uploadBitmap(genContainer(256, 0xFF255992.toInt()), repeat = true)
+                MatTag.CONTAINER_YELLOW -> uploadBitmap(genContainer(256, 0xFFC89122.toInt()), repeat = true)
+                MatTag.CONTAINER_GREEN -> uploadBitmap(genContainer(256, 0xFF2D764A.toInt()), repeat = true)
+                MatTag.STEEL -> uploadBitmap(genBrushedMetal(256, base = 0xFF66707C.toInt()), repeat = true)
+                MatTag.TREADPLATE -> uploadBitmap(genTreadplate(256), repeat = true)
+                MatTag.CONCRETE_WALL -> uploadBitmap(genConcrete(256, 0xFF8C8F8D.toInt(), 20), repeat = true)
+                MatTag.TILE -> uploadBitmap(genTile(256), repeat = true)
+                MatTag.WATER -> uploadBitmap(genWater(128), repeat = true)
+                MatTag.SANDSTONE -> uploadBitmap(genSandstone(256), repeat = true)
+                MatTag.TERRACOTTA -> uploadBitmap(genStucco(256, 0xFFB86A4B.toInt(), 22), repeat = true)
+                MatTag.AWNING_BLUE -> uploadBitmap(genAwning(128, 0xFF2563EB.toInt()), repeat = true)
+                MatTag.AWNING_RED -> uploadBitmap(genAwning(128, 0xFFDC2626.toInt()), repeat = true)
+                MatTag.TARGET_RED -> uploadBitmap(genTarget(128), repeat = false, generateMipmaps = false)
+                MatTag.NUKETOWN_SIGN -> uploadBitmap(genNuketownSign(256, 128), repeat = false, generateMipmaps = false)
+                MatTag.BUS_YELLOW -> uploadBitmap(genSchoolBusPanel(256), repeat = true)
+                MatTag.CAR_TEAL -> uploadBitmap(genCarBodyPaint(256, 0xFF1D8394.toInt(), 0xFF39AEC0.toInt()), repeat = true)
+                MatTag.CAR_RED -> uploadBitmap(genCarBodyPaint(256, 0xFFB4242A.toInt(), 0xFFDC454B.toInt()), repeat = true)
+                MatTag.MILITARY_GREEN -> uploadBitmap(genMilitaryArmor(256), repeat = true)
+                MatTag.TIRE_BLACK -> uploadBitmap(genTireTread(128), repeat = true)
+                MatTag.GLASS_DARK -> uploadBitmap(genTintedWindshield(128), repeat = false, generateMipmaps = false)
+                MatTag.CHROME -> {
+                    if (chromeSteelTex == 0) chromeSteelTex = uploadBitmap(genChromeSteel(256), repeat = true)
+                    chromeSteelTex
+                }
+                MatTag.CAR_GRILLE -> uploadBitmap(genCarGrille(128), repeat = true)
+                MatTag.HEADLIGHT -> uploadBitmap(genHeadlight(128), repeat = false, generateMipmaps = false)
+                MatTag.TAILLIGHT -> uploadBitmap(genTaillight(128), repeat = false, generateMipmaps = false)
+                MatTag.WHEEL_RIM -> uploadBitmap(genAlloyWheelRim(128), repeat = false, generateMipmaps = false)
+                MatTag.WOOD_CRATE -> uploadBitmap(genWoodCrate(256), repeat = false)
+                MatTag.SANDBAG -> uploadBitmap(genSandbag(128), repeat = true)
+                MatTag.STONE_PAVING -> uploadBitmap(genStonePaving(256), repeat = true)
+                MatTag.DOOR_WOOD -> uploadBitmap(genWoodDoor(128), repeat = false)
+                MatTag.METAL_SHUTTER -> uploadBitmap(genMetalShutter(128), repeat = true)
+                MatTag.AC_UNIT -> uploadBitmap(genAcUnit(128), repeat = false, generateMipmaps = false)
+                MatTag.CANVAS_OLIVE -> uploadBitmap(genCanvasOlive(128), repeat = true)
+            }
+            mapTextures[tag] = texId
+        }
+    }
+
+    fun initAll() {
+        initWeaponTextures()
+        initCharacterAndVfxTextures()
+        ensureMapTexturesFor(MatTag.entries)
         noiseLut = null
     }
 
@@ -131,10 +211,10 @@ class TextureStore {
     fun createSolidTexture(argb: Int): Int {
         val bmp = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
         bmp.eraseColor(argb)
-        return uploadBitmap(bmp, repeat = true)
+        return uploadBitmap(bmp, repeat = true, generateMipmaps = false)
     }
 
-    fun uploadBitmap(bmp: Bitmap, repeat: Boolean): Int {
+    fun uploadBitmap(bmp: Bitmap, repeat: Boolean, generateMipmaps: Boolean = true): Int {
         val ids = IntArray(1)
         GLES30.glGenTextures(1, ids, 0)
         val texId = ids[0]
@@ -142,10 +222,16 @@ class TextureStore {
         val wrap = if (repeat) GLES30.GL_REPEAT else GLES30.GL_CLAMP_TO_EDGE
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, wrap)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, wrap)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR)
+        GLES30.glTexParameteri(
+            GLES30.GL_TEXTURE_2D,
+            GLES30.GL_TEXTURE_MIN_FILTER,
+            if (generateMipmaps) GLES30.GL_LINEAR_MIPMAP_LINEAR else GLES30.GL_LINEAR
+        )
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
         GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bmp, 0)
-        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+        if (generateMipmaps) {
+            GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+        }
         bmp.recycle()
         allOwnedTextures.add(texId)
         return texId
@@ -1398,6 +1484,290 @@ class TextureStore {
             )
         }
         c.drawCircle(size * 0.5f, size * 0.5f, size * 0.48f, p)
+        return bmp
+    }
+
+    private fun genMulticamUniform(size: Int): Bitmap {
+        val bmp = genNoiseTint(size, 0xFF9C9682.toInt(), 11)
+        val c = Canvas(bmp)
+        val rng = Random(701)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        // Organic MultiCam blotches (olive, coyote earth, light khaki, dark shadow brown)
+        val palette = intArrayOf(0x8A5D6249.toInt(), 0x7A7C6A50.toInt(), 0x70B7B096.toInt(), 0x663B3D32.toInt())
+        for (i in 0..56) {
+            p.color = palette[i % palette.size]
+            val cx = rng.nextFloat() * size
+            val cy = rng.nextFloat() * size
+            val rx = 18f + rng.nextFloat() * 34f
+            val ry = 10f + rng.nextFloat() * 22f
+            c.save()
+            c.rotate(rng.nextFloat() * 180f, cx, cy)
+            c.drawOval(cx - rx, cy - ry, cx + rx, cy + ry, p)
+            c.restore()
+        }
+        // Ripstop crosshatch grid
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = 1.1f
+        p.color = 0x20151812
+        for (i in 0 until size step 6) {
+            c.drawLine(i.toFloat(), 0f, i.toFloat(), size.toFloat(), p)
+            c.drawLine(0f, i.toFloat(), size.toFloat(), i.toFloat(), p)
+        }
+        // Stitched tactical pocket & seam lines
+        p.color = 0x451A1C16
+        p.strokeWidth = 2.2f
+        c.drawLine(0f, size * 0.48f, size.toFloat(), size * 0.48f, p)
+        c.drawLine(size * 0.5f, 0f, size * 0.5f, size.toFloat(), p)
+        p.color = 0x20FFFFFF
+        p.strokeWidth = 1.3f
+        c.drawLine(0f, size * 0.49f, size.toFloat(), size * 0.49f, p)
+        return bmp
+    }
+
+    private fun genUrbanDigitalCamo(size: Int): Bitmap {
+        val bmp = genNoiseTint(size, 0xFF7D8590.toInt(), 10)
+        val c = Canvas(bmp)
+        val rng = Random(811)
+        val p = Paint()
+        val colors = intArrayOf(0x90434C58.toInt(), 0x80272E38.toInt(), 0x78A8B2BF.toInt(), 0x70586473.toInt())
+        val block = 14f
+        for (i in 0..95) {
+            p.color = colors[rng.nextInt(colors.size)]
+            val x = (rng.nextInt(size / 14) * block)
+            val y = (rng.nextInt(size / 14) * block)
+            val w = (1 + rng.nextInt(3)) * block
+            val h = (1 + rng.nextInt(2)) * block
+            c.drawRect(x, y, x + w, y + h, p)
+        }
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = 1.2f
+        p.color = 0x220D1117
+        for (i in 0 until size step 6) {
+            c.drawLine(i.toFloat(), 0f, i.toFloat(), size.toFloat(), p)
+            c.drawLine(0f, i.toFloat(), size.toFloat(), i.toFloat(), p)
+        }
+        return bmp
+    }
+
+    private fun genMolleVest(size: Int): Bitmap {
+        val bmp = genNoiseTint(size, 0xFF8A8579.toInt(), 12)
+        val c = Canvas(bmp)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        // Heavy Cordura weave
+        p.strokeWidth = 1.5f
+        for (i in 0 until size step 4) {
+            p.color = if (i % 8 == 0) 0x1E000000 else 0x16FFFFFF
+            c.drawLine(0f, i.toFloat(), size.toFloat(), i.toFloat(), p)
+            c.drawLine(i.toFloat(), 0f, i.toFloat(), size.toFloat(), p)
+        }
+        // Horizontal MOLLE PALS webbing straps + shadow gap + vertical bar-tack stitching
+        val rowStep = size / 6f
+        for (row in 1..5) {
+            val y = row * rowStep
+            p.style = Paint.Style.FILL
+            p.color = 0x6215181C
+            c.drawRect(0f, y - 9f, size.toFloat(), y + 9f, p)
+            p.color = 0x35FFFFFF
+            c.drawRect(0f, y - 9f, size.toFloat(), y - 6f, p)
+            p.color = 0x700A0C10
+            c.drawRect(0f, y + 7f, size.toFloat(), y + 11f, p)
+            // Vertical bar-tack stitches every 36px
+            p.color = 0x8512151A.toInt()
+            p.strokeWidth = 3f
+            for (x in 18 until size step 36) {
+                c.drawLine(x.toFloat(), y - 9f, x.toFloat(), y + 9f, p)
+            }
+        }
+        return bmp
+    }
+
+    private fun genGhostSkullBalaclava(size: Int): Bitmap {
+        val bmp = genNoiseTint(size, 0xFF22272E.toInt(), 8)
+        val c = Canvas(bmp)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        // Subtle knit balaclava fabric lines
+        p.strokeWidth = 1.4f
+        for (y in 0 until size step 4) {
+            p.color = if (y % 8 == 0) 0x1C000000 else 0x12FFFFFF
+            c.drawLine(0f, y.toFloat(), size.toFloat(), y.toFloat(), p)
+        }
+
+        val cx = size * 0.50f
+        // Deep shadowed eye sockets (behind sunglasses / brow)
+        p.color = 0xFF0E1116.toInt()
+        c.drawOval(cx - size * 0.21f, size * 0.27f, cx - size * 0.04f, size * 0.42f, p)
+        c.drawOval(cx + size * 0.04f, size * 0.27f, cx + size * 0.21f, size * 0.42f, p)
+
+        // Painted distressed bone-white tactical skull jaw & cheekbones (CoD Ghost style)
+        val skullPath = Path().apply {
+            moveTo(cx - size * 0.24f, size * 0.44f)
+            lineTo(cx - size * 0.14f, size * 0.42f)
+            lineTo(cx - size * 0.05f, size * 0.46f)
+            lineTo(cx, size * 0.41f)
+            lineTo(cx + size * 0.05f, size * 0.46f)
+            lineTo(cx + size * 0.14f, size * 0.42f)
+            lineTo(cx + size * 0.24f, size * 0.44f)
+            lineTo(cx + size * 0.26f, size * 0.59f)
+            lineTo(cx + size * 0.19f, size * 0.72f)
+            lineTo(cx + size * 0.12f, size * 0.87f)
+            lineTo(cx, size * 0.90f)
+            lineTo(cx - size * 0.12f, size * 0.87f)
+            lineTo(cx - size * 0.19f, size * 0.72f)
+            lineTo(cx - size * 0.26f, size * 0.59f)
+            close()
+        }
+        p.color = 0xFFD9D5C8.toInt()
+        c.drawPath(skullPath, p)
+
+        // Cheekbone hollow shadow accents
+        p.color = 0xFF282D34.toInt()
+        val leftCheek = Path().apply {
+            moveTo(cx - size * 0.23f, size * 0.56f)
+            lineTo(cx - size * 0.14f, size * 0.62f)
+            lineTo(cx - size * 0.18f, size * 0.72f)
+            close()
+        }
+        val rightCheek = Path().apply {
+            moveTo(cx + size * 0.23f, size * 0.56f)
+            lineTo(cx + size * 0.14f, size * 0.62f)
+            lineTo(cx + size * 0.18f, size * 0.72f)
+            close()
+        }
+        c.drawPath(leftCheek, p)
+        c.drawPath(rightCheek, p)
+
+        // Nasal bone cavity (inverted heart/triangle)
+        p.color = 0xFF101318.toInt()
+        val nose = Path().apply {
+            moveTo(cx, size * 0.47f)
+            lineTo(cx + size * 0.048f, size * 0.60f)
+            lineTo(cx + size * 0.014f, size * 0.61f)
+            lineTo(cx, size * 0.57f)
+            lineTo(cx - size * 0.014f, size * 0.61f)
+            lineTo(cx - size * 0.048f, size * 0.60f)
+            close()
+        }
+        c.drawPath(nose, p)
+
+        // Dark mouth opening + crisp skull teeth rows
+        p.color = 0xFF14181E.toInt()
+        c.drawRoundRect(RectF(cx - size * 0.145f, size * 0.65f, cx + size * 0.145f, size * 0.80f), 8f, 8f, p)
+
+        // Individual upper & lower skull teeth
+        p.color = 0xFFECE8DC.toInt()
+        val teethCount = 6
+        val teethW = size * 0.25f
+        val startX = cx - teethW * 0.5f
+        val toothW = teethW / teethCount
+        for (t in 0 until teethCount) {
+            val tx0 = startX + t * toothW + 2.2f
+            val tx1 = startX + (t + 1) * toothW - 2.2f
+            // Upper tooth
+            c.drawRoundRect(RectF(tx0, size * 0.64f, tx1, size * 0.715f), 3f, 3f, p)
+            // Lower tooth
+            c.drawRoundRect(RectF(tx0, size * 0.73f, tx1, size * 0.805f), 3f, 3f, p)
+        }
+
+        // Distressed battle paint wear / fabric grain over skull
+        val rng = Random(919)
+        for (i in 0..140) {
+            p.color = if (rng.nextBoolean()) 0x2A1A1E24 else 0x1FFFFFFF
+            val px = cx + (rng.nextFloat() - 0.5f) * size * 0.52f
+            val py = size * 0.42f + rng.nextFloat() * size * 0.48f
+            c.drawCircle(px, py, 1.5f + rng.nextFloat() * 3.5f, p)
+        }
+        return bmp
+    }
+
+    private fun genTacticalHalfMask(size: Int): Bitmap {
+        val bmp = genNoiseTint(size, 0xFF232830.toInt(), 8)
+        val c = Canvas(bmp)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val cx = size * 0.5f
+        // Upper tactical skin strip across eye/bridge area
+        p.color = 0xFFD0A084.toInt()
+        c.drawRect(size * 0.18f, size * 0.26f, size * 0.82f, size * 0.48f, p)
+        // Brow shadow
+        p.color = 0x55281C14
+        c.drawRect(size * 0.22f, size * 0.28f, size * 0.78f, size * 0.34f, p)
+        // Lower ballistic mesh respirator mask
+        p.color = 0xFF1A1E24.toInt()
+        c.drawRect(0f, size * 0.47f, size.toFloat(), size.toFloat(), p)
+        // Hex/mesh vent lines over nose & mouth
+        p.color = 0xFF333B46.toInt()
+        p.strokeWidth = 2.5f
+        for (y in (size * 0.54f).toInt() until (size * 0.84f).toInt() step 8) {
+            c.drawLine(cx - size * 0.15f, y.toFloat(), cx + size * 0.15f, y.toFloat(), p)
+        }
+        // Respirator side valve detail
+        p.color = 0xFF0E1217.toInt()
+        c.drawCircle(cx, size * 0.67f, size * 0.065f, p)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = 3f
+        p.color = 0xFF475569.toInt()
+        c.drawCircle(cx, size * 0.67f, size * 0.065f, p)
+        return bmp
+    }
+
+    private fun genBallisticVisor(size: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, size.toFloat(), size.toFloat(),
+                intArrayOf(0xFF475569.toInt(), 0xFF0F172A.toInt(), 0xFF020617.toInt()),
+                floatArrayOf(0f, 0.45f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        c.drawRect(0f, 0f, size.toFloat(), size.toFloat(), p)
+        p.shader = null
+        // Crisp diagonal lens reflection
+        p.color = 0x48FFFFFF
+        val glint = Path().apply {
+            moveTo(size * 0.12f, 0f)
+            lineTo(size * 0.34f, 0f)
+            lineTo(size * 0.08f, size.toFloat())
+            lineTo(0f, size.toFloat())
+            close()
+        }
+        c.drawPath(glint, p)
+        p.color = 0x24FFFFFF
+        c.drawLine(0f, size * 0.14f, size.toFloat(), size * 0.06f, p)
+        return bmp
+    }
+
+    private fun genCombatBoot(size: Int): Bitmap {
+        val bmp = genNoiseTint(size, 0xFF2B241E.toInt(), 10)
+        val c = Canvas(bmp)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        // Cordura upper weave
+        p.color = 0x26000000
+        for (y in 0 until size step 5) {
+            c.drawLine(0f, y.toFloat(), size.toFloat(), y.toFloat(), p)
+        }
+        // Sole & leather welt stitching near bottom
+        p.color = 0xFF141619.toInt()
+        c.drawRect(0f, size * 0.78f, size.toFloat(), size.toFloat(), p)
+        p.color = 0xFF9E7B4F.toInt()
+        p.strokeWidth = 2.5f
+        c.drawLine(0f, size * 0.76f, size.toFloat(), size * 0.76f, p)
+        return bmp
+    }
+
+    private fun genForearmSkin(size: Int): Bitmap {
+        val bmp = genNoiseTint(size, 0xFFD9A686.toInt(), 8)
+        val c = Canvas(bmp)
+        val p = Paint().apply {
+            shader = LinearGradient(
+                0f, 0f, size.toFloat(), 0f,
+                intArrayOf(0x225A3422, 0x00FFFFFF, 0x1E4A2A1A),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        c.drawRect(0f, 0f, size.toFloat(), size.toFloat(), p)
         return bmp
     }
 }

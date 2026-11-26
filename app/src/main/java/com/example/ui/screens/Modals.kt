@@ -462,7 +462,7 @@ fun SettingsModal(
                     )
                 }
 
-                AboutInfoRow("VERSION", "v1.0.0 Tactical Edition", StrikeZoneColors.Gold)
+                AboutInfoRow("VERSION", "1.0.0 beta", StrikeZoneColors.Gold)
                 AboutInfoRow("GAME MODES", "5v5 Team Deathmatch, Free-For-All & Melee-Only Knife Fight", StrikeZoneColors.Cyan)
                 AboutInfoRow("BATTLEFIELDS", "Nuketown, Cargo Docks, Killhouse CQB & Desert Bazaar with Air-Drop Supply Crates", StrikeZoneColors.HealGreen)
                 AboutInfoRow("ARSENAL & MELEE", "M4A1, AK-47, AK-47 Radiance (Mythic), MP5, P90 PDW, M870 Shotgun, AWP, Desert Eagle + Combat Knife, Heavy Wrench & Katana", StrikeZoneColors.GoldOrange)

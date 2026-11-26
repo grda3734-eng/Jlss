@@ -189,6 +189,7 @@ private class StrikeZoneRenderer(
     private var shadowsReady = false
     private var isSoftwareGl = false
     private var dynamicPerfTier = 0 // 0=full, 1=balanced, 2=fast
+    private var initStage = 0
 
     // Snapshot state copied quickly under engine.stateLock
     private var snapSettings = GameSettings()
@@ -272,6 +273,7 @@ private class StrikeZoneRenderer(
     private var uLitTimeLoc = 0
     private var uLitIsWaterLoc = 0
     private var uLitCrystalFxLoc = 0
+    private var uLitStudioLightLoc = 0
 
     // Unlit uniforms
     private var uUnlitMvpLoc = 0
@@ -305,6 +307,8 @@ private class StrikeZoneRenderer(
     private val mSub2 = FloatArray(16)
     private val mPart = FloatArray(16)
     private val mPartLocal = FloatArray(16)
+    private val mLimbTmp = FloatArray(16)
+    private val halfPi = PI.toFloat() * 0.5f
 
     private val tmpCamFwd = FloatArray(3)
     private val tmpCamRight = FloatArray(3)
@@ -325,14 +329,24 @@ private class StrikeZoneRenderer(
             rendererStr.contains("softpipe", ignoreCase = true)
         dynamicPerfTier = if (isSoftwareGl) 1 else 0
 
-        textures.initAll()
-        primitives.init()
-        initShaders()
-        initSkyQuad()
-        ensureShadowMapSize(if (isSoftwareGl) 768 else 1024)
-        lastMapRevision = -1
+        mapBatches.clear()
         botBadges.clear()
         labelTextures.clear()
+        primitives.resetState()
+        textures.resetState()
+        textures.initMinimal()
+
+        skyQuadVbo = 0
+        skyProgram = 0
+        litProgram = 0
+        unlitProgram = 0
+        shadowProgram = 0
+        shadowFbo = 0
+        shadowDepthTex = 0
+        shadowMapSize = 0
+        shadowsReady = false
+        lastMapRevision = -1
+        initStage = 0
         lastFrameNs = System.nanoTime()
     }
 
@@ -520,7 +534,61 @@ private class StrikeZoneRenderer(
         return requested
     }
 
+    private fun clearWarmupBackdrop() {
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glViewport(0, 0, viewportWidth, viewportHeight)
+        GLES30.glClearColor(0.03f, 0.05f, 0.08f, 1f)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
+    }
+
     override fun onDrawFrame(gl: GL10?) {
+        if (initStage < 5) {
+            when (initStage) {
+                0 -> {
+                    clearWarmupBackdrop()
+                    initStage = 1
+                    return
+                }
+                1 -> {
+                    primitives.init()
+                    initSkyQuad()
+                    initShaders()
+                    clearWarmupBackdrop()
+                    initStage = 2
+                    return
+                }
+                2 -> {
+                    textures.initWeaponTextures()
+                    clearWarmupBackdrop()
+                    initStage = 3
+                    return
+                }
+                3 -> {
+                    textures.initCharacterAndVfxTextures()
+                    clearWarmupBackdrop()
+                    initStage = 4
+                    return
+                }
+                else -> {
+                    captureFrameSnapshot()
+                    rebuildMapBatches(snapMap)
+                    lastMapRevision = snapMapRevision
+                    val effQuality = effectiveQuality(snapSettings.graphicsQuality)
+                    val desiredShadowRes = when (effQuality) {
+                        GraphicsQuality.LOW -> 512
+                        GraphicsQuality.MEDIUM -> 768
+                        GraphicsQuality.HIGH -> 1024
+                        GraphicsQuality.ULTRA -> 1536
+                    }
+                    ensureShadowMapSize(desiredShadowRes)
+                    clearWarmupBackdrop()
+                    lastFrameNs = System.nanoTime()
+                    initStage = 5
+                    return
+                }
+            }
+        }
+
         val nowNs = System.nanoTime()
         val rawDt = if (lastFrameNs == 0L) 1f / 60f else ((nowNs - lastFrameNs) / 1_000_000_000.0).toFloat()
         lastFrameNs = nowNs
@@ -852,34 +920,41 @@ private class StrikeZoneRenderer(
     ) {
         if (snapLobbyViewMode == "main") {
             Matrix.setIdentityM(mRoot, 0)
-            Matrix.multiplyMM(mRoot, 0, camWorldMatrix, 0, identityTranslated(0f, -0.82f, -2.55f), 0)
+            Matrix.multiplyMM(mRoot, 0, camWorldMatrix, 0, identityTranslated(0f, -0.80f, -2.18f), 0)
             Matrix.rotateM(mRoot, 0, radToDeg(snapLobbyAnchorYaw), 0f, 1f, 0f)
 
             GLES30.glDepthMask(false)
             Matrix.setIdentityM(mSub, 0)
-            Matrix.translateM(mSub, 0, mRoot, 0, 0f, 0.018f, 0f)
+            Matrix.translateM(mSub, 0, mRoot, 0, 0f, 0.016f, 0f)
             Matrix.rotateM(mSub, 0, -90f, 1f, 0f, 0f)
-            Matrix.scaleM(mSub, 0, 1.32f, 1.32f, 1f)
-            drawUnlitQuad(mSub, textures.contactShadowTex, 1f, 1f, 1f, 0.62f, additive = false)
+            Matrix.scaleM(mSub, 0, 1.38f, 1.38f, 1f)
+            drawUnlitQuad(mSub, textures.contactShadowTex, 1f, 1f, 1f, 0.72f, additive = false)
             GLES30.glDepthMask(true)
 
             beginLitPass(mapCfg, sdx, sdy, sdz, worldAo = 0f, shadowStrength = 0f, quality = quality)
-            setPbrUniforms(PbrParams(0.15f, 0.45f, 0.25f, 0.9f))
-            drawLitShape(mRoot, PrimitiveShape.CYLINDER, textures.polymerTex, 0x1A2230, 0x000000, 0f, -0.02f, 0f, 0f, 0f, 0f, 1.24f, 0.04f, 1.24f)
-            setPbrUniforms(PbrParams(0.92f, 0.22f, 0.85f, 0.4f))
-            drawLitShape(mRoot, PrimitiveShape.CYLINDER, textures.brassTex, 0xF5B82E, 0x996B0A, 0f, 0.002f, 0f, 0f, 0f, 0f, 1.27f, 0.012f, 1.27f)
+            GLES30.glUniform1f(uLitStudioLightLoc, 1.0f)
+
+            // Sleek tactical carbon-steel turntable plinth
+            setPbrUniforms(PbrParams(0.22f, 0.42f, 0.32f, 0.9f))
+            drawLitShape(mRoot, PrimitiveShape.CYLINDER, textures.carbonFiberTex, 0x1A212C, 0x000000, 0f, -0.024f, 0f, 0f, 0f, 0f, 1.24f, 0.044f, 1.24f)
+            setPbrUniforms(PbrParams(0.75f, 0.30f, 0.65f, 0.6f))
+            drawLitShape(mRoot, PrimitiveShape.CYLINDER, textures.gunMetalTex, 0x3A4554, 0x000000, 0f, 0.002f, 0f, 0f, 0f, 0f, 1.08f, 0.014f, 1.08f)
+            setPbrUniforms(PbrParams(0.88f, 0.24f, 0.80f, 0.3f))
+            drawLitShape(mRoot, PrimitiveShape.CYLINDER, textures.brassTex, 0xD49B35, 0x452D06, 0f, 0.001f, 0f, 0f, 0f, 0f, 1.115f, 0.006f, 1.115f)
 
             drawLobbyOperatorRig()
+            GLES30.glUniform1f(uLitStudioLightLoc, 0f)
         } else {
             Matrix.setIdentityM(mRoot, 0)
             Matrix.multiplyMM(mRoot, 0, camWorldMatrix, 0, identityTranslated(0.04f, -0.02f, -0.94f), 0)
             Matrix.rotateM(mRoot, 0, radToDeg(snapLobbyAnchorYaw), 0f, 1f, 0f)
 
             beginLitPass(mapCfg, sdx, sdy, sdz, worldAo = 0f, shadowStrength = 0f, quality = quality)
-            setPbrUniforms(PbrParams(0.15f, 0.45f, 0.25f, 0.9f))
-            drawLitShape(mRoot, PrimitiveShape.CYLINDER, textures.polymerTex, 0x151D2B, 0x000000, 0f, -0.19f, 0f, 0f, 0f, 0f, 0.69f, 0.024f, 0.69f)
-            setPbrUniforms(PbrParams(0.92f, 0.22f, 0.85f, 0.4f))
-            drawLitShape(mRoot, PrimitiveShape.CYLINDER, textures.brassTex, 0xF5B82E, 0xB88212, 0f, -0.175f, 0f, 0f, 0f, 0f, 0.71f, 0.008f, 0.71f)
+            GLES30.glUniform1f(uLitStudioLightLoc, 1.0f)
+            setPbrUniforms(PbrParams(0.22f, 0.42f, 0.32f, 0.9f))
+            drawLitShape(mRoot, PrimitiveShape.CYLINDER, textures.carbonFiberTex, 0x1A212C, 0x000000, 0f, -0.19f, 0f, 0f, 0f, 0f, 0.70f, 0.024f, 0.70f)
+            setPbrUniforms(PbrParams(0.88f, 0.24f, 0.80f, 0.3f))
+            drawLitShape(mRoot, PrimitiveShape.CYLINDER, textures.brassTex, 0xD49B35, 0x452D06, 0f, -0.175f, 0f, 0f, 0f, 0f, 0.72f, 0.007f, 0.72f)
 
             Matrix.setIdentityM(mBody, 0)
             Matrix.translateM(mBody, 0, mRoot, 0, 0f, snapLobbyWeaponBobY, 0f)
@@ -920,112 +995,285 @@ private class StrikeZoneRenderer(
                     magVisible = true
                 )
             }
+            GLES30.glUniform1f(uLitStudioLightLoc, 0f)
         }
     }
 
     private fun drawLobbyOperatorRig() {
         val elapsed = snapLobbyIdleTime
-        val clothCol = 0x51606E
-        val armorCol = 0x1E3A5F
-        val goldCol = 0xF5B82E
-        val gearCol = 0x151921
-        val visorCol = 0x38BDF8
+        val breathe = sin(elapsed * 1.75f) * 0.007f
+        val shirtCol = 0xACA68E
+        val pantsCol = 0x6A6D63
+        val vestCol = 0x4E4A3E
+        val gearCol = 0x20242B
+        val metalCol = 0x8A95A5
+        val brassCol = 0xD9A441
+        val skinCol = 0xECC8B2
 
-        for (side in intArrayOf(-1, 1)) {
-            val strideZ = if (side < 0) 0.06f else -0.06f
-            val rotX = if (side < 0) -0.08f else 0.06f
-            Matrix.setIdentityM(mBody, 0)
-            Matrix.translateM(mBody, 0, mRoot, 0, side * 0.145f, 0.89f, strideZ)
-            applyEulerXYZ(mBody, rotX, side * -0.1f, side * 0.03f)
-            setPbrUniforms(PbrParams(0.05f, 0.84f, 0.08f, 1.1f))
-            drawLitShape(mBody, PrimitiveShape.CHAMFER_CUBE, textures.sleeveTex, clothCol, 0, 0f, -0.21f, 0f, 0f, 0f, 0f, 0.185f, 0.43f, 0.21f)
-            setPbrUniforms(PbrParams(0.18f, 0.56f, 0.2f, 0.9f))
-            drawLitShape(mBody, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, gearCol, 0, side * 0.1f, -0.19f, 0.01f, 0f, 0f, 0f, 0.05f, 0.2f, 0.14f)
+        // Grounded athletic combat stance: left foot forward, right foot braced back
+        data class LegPose(
+            val side: Int,
+            val hipX: Float, val hipY: Float, val hipZ: Float,
+            val kneeX: Float, val kneeY: Float, val kneeZ: Float,
+            val ankleX: Float, val ankleY: Float, val ankleZ: Float,
+            val footYaw: Float
+        )
+        val legs = arrayOf(
+            LegPose(-1, -0.145f, 0.92f, 0.02f, -0.175f, 0.48f, 0.11f, -0.18f, 0.10f, 0.08f, -0.22f),
+            LegPose( 1,  0.145f, 0.92f, -0.02f, 0.185f, 0.48f, 0.02f,  0.20f, 0.10f, -0.10f,  0.30f)
+        )
+        for (lp in legs) {
+            // Sculpted thigh
+            setPbrUniforms(PbrParams(0.04f, 0.82f, 0.10f, 1.05f))
+            drawLimbBetween(
+                mRoot, PrimitiveShape.TAPERED_LIMB, textures.multicamTex, pantsCol, 0,
+                lp.hipX, lp.hipY, lp.hipZ, lp.kneeX, lp.kneeY, lp.kneeZ, 0.185f, 0.195f
+            )
+            // Sculpted calf / bloused cargo trouser
+            drawLimbBetween(
+                mRoot, PrimitiveShape.TAPERED_LIMB, textures.multicamTex, pantsCol, 0,
+                lp.kneeX, lp.kneeY + 0.02f, lp.kneeZ, lp.ankleX, lp.ankleY, lp.ankleZ, 0.155f, 0.165f
+            )
 
+            // Side thigh tactical gear: drop-leg pistol holster (right) & leg utility pouch (left)
+            val thighMidX = (lp.hipX + lp.kneeX) * 0.5f + lp.side * 0.095f
+            val thighMidY = (lp.hipY + lp.kneeY) * 0.5f
+            val thighMidZ = (lp.hipZ + lp.kneeZ) * 0.5f
+            setPbrUniforms(PbrParams(0.18f, 0.54f, 0.24f, 0.9f))
+            if (lp.side > 0) {
+                // Polymer drop-leg holster + pistol grip + leg retention straps
+                drawLitShape(mRoot, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, gearCol, 0, thighMidX, thighMidY, thighMidZ + 0.01f, 0f, 0.15f, -0.05f, 0.065f, 0.21f, 0.125f)
+                drawLitShape(mRoot, PrimitiveShape.CHAMFER_CUBE, textures.gunMetalTex, 0x2F3640, 0, thighMidX + 0.01f, thighMidY + 0.10f, thighMidZ - 0.01f, -0.35f, 0.15f, 0f, 0.036f, 0.09f, 0.045f)
+                drawLitShape(mRoot, PrimitiveShape.CYLINDER, textures.molleVestTex, vestCol, 0, (lp.hipX + lp.kneeX) * 0.5f, thighMidY + 0.04f, thighMidZ, 0f, 0f, 0f, 0.185f, 0.024f, 0.195f)
+                drawLitShape(mRoot, PrimitiveShape.CYLINDER, textures.molleVestTex, vestCol, 0, (lp.hipX + lp.kneeX) * 0.5f, thighMidY - 0.06f, thighMidZ, 0f, 0f, 0f, 0.178f, 0.024f, 0.188f)
+            } else {
+                // Left thigh mag/dump pouch + dual straps
+                drawLitShape(mRoot, PrimitiveShape.CHAMFER_CUBE, textures.molleVestTex, vestCol, 0, thighMidX, thighMidY, thighMidZ, 0f, -0.15f, 0.04f, 0.06f, 0.18f, 0.14f)
+                drawLitShape(mRoot, PrimitiveShape.CYLINDER, textures.polymerTex, gearCol, 0, (lp.hipX + lp.kneeX) * 0.5f, thighMidY, thighMidZ, 0f, 0f, 0f, 0.185f, 0.026f, 0.195f)
+            }
+
+            // Articulated hard-shell tactical knee pad + retention strap
             Matrix.setIdentityM(mSub, 0)
-            Matrix.translateM(mSub, 0, mBody, 0, 0f, -0.43f, 0f)
-            Matrix.rotateM(mSub, 0, radToDeg(if (strideZ > 0f) 0.12f else 0.06f), 1f, 0f, 0f)
-            drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, gearCol, 0, 0f, -0.02f, 0.015f, 0f, 0f, 0f, 0.195f, 0.125f, 0.23f)
-            setPbrUniforms(PbrParams(0.05f, 0.84f, 0.08f, 1.1f))
-            drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.sleeveTex, clothCol, 0, 0f, -0.2f, 0f, 0f, 0f, 0f, 0.165f, 0.34f, 0.19f)
-            setPbrUniforms(PbrParams(0.18f, 0.56f, 0.2f, 0.9f))
-            drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, gearCol, 0, 0f, -0.39f, 0.035f, 0f, 0f, 0f, 0.175f, 0.145f, 0.27f)
+            Matrix.translateM(mSub, 0, mRoot, 0, lp.kneeX, lp.kneeY, lp.kneeZ)
+            Matrix.rotateM(mSub, 0, radToDeg(lp.footYaw * 0.5f), 0f, 1f, 0f)
+            setPbrUniforms(PbrParams(0.22f, 0.44f, 0.28f, 0.8f))
+            drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, 0x282D35, 0, 0f, 0f, 0.072f, 0f, 0f, 0f, 0.135f, 0.125f, 0.06f)
+            drawLitShape(mSub, PrimitiveShape.CYLINDER, textures.polymerTex, gearCol, 0, 0f, 0f, 0.005f, 0f, 0f, 0f, 0.165f, 0.045f, 0.172f)
+
+            // Laced combat boot (leather shaft + rugged sole + toe cap)
+            Matrix.setIdentityM(mSub, 0)
+            Matrix.translateM(mSub, 0, mRoot, 0, lp.ankleX, 0f, lp.ankleZ)
+            Matrix.rotateM(mSub, 0, radToDeg(lp.footYaw), 0f, 1f, 0f)
+            setPbrUniforms(PbrParams(0.14f, 0.52f, 0.22f, 0.9f))
+            drawLitShape(mSub, PrimitiveShape.TAPERED_LIMB, textures.combatBootTex, 0x453C33, 0, 0f, 0.12f, 0f, 0f, 0f, 0f, 0.138f, 0.17f, 0.145f)
+            drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.combatBootTex, 0x3D352D, 0, 0f, 0.052f, 0.045f, 0.08f, 0f, 0f, 0.128f, 0.082f, 0.24f)
+            setPbrUniforms(PbrParams(0.08f, 0.72f, 0.12f, 1.0f))
+            drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, 0x13161B, 0, 0f, 0.018f, 0.045f, 0f, 0f, 0f, 0.138f, 0.032f, 0.26f)
         }
 
-        drawLitShape(mRoot, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, gearCol, 0, 0f, 0.92f, 0f, 0f, 0f, 0f, 0.43f, 0.16f, 0.26f)
-        setPbrUniforms(PbrParams(0.9f, 0.22f, 0.78f, 0.4f))
-        drawLitShape(mRoot, PrimitiveShape.CHAMFER_CUBE, textures.brassTex, goldCol, 0x664400, 0f, 0.94f, 0.13f, 0f, 0f, 0f, 0.1f, 0.07f, 0.04f)
+        // Pelvis & Tactical War-Belt with Cobra buckle + belt pouches
+        setPbrUniforms(PbrParams(0.04f, 0.82f, 0.10f, 1.05f))
+        drawLitShape(mRoot, PrimitiveShape.ARMOR_PLATE, textures.multicamTex, pantsCol, 0, 0f, 0.91f, 0f, 0f, -0.06f, 0f, 0.39f, 0.18f, 0.25f)
+        setPbrUniforms(PbrParams(0.16f, 0.58f, 0.22f, 0.95f))
+        drawLitShape(mRoot, PrimitiveShape.CHAMFER_CUBE, textures.molleVestTex, vestCol, 0, 0f, 0.96f, 0f, 0f, -0.06f, 0f, 0.42f, 0.075f, 0.275f)
+        setPbrUniforms(PbrParams(0.88f, 0.26f, 0.80f, 0.4f))
+        drawLitShape(mRoot, PrimitiveShape.CHAMFER_CUBE, textures.brassTex, brassCol, 0x422B05, 0f, 0.96f, 0.138f, 0f, -0.06f, 0f, 0.075f, 0.056f, 0.025f)
+        setPbrUniforms(PbrParams(0.16f, 0.58f, 0.22f, 0.95f))
+        drawLitShape(mRoot, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, gearCol, 0, -0.19f, 0.95f, 0.06f, 0f, 0f, 0f, 0.065f, 0.095f, 0.09f)
+        drawLitShape(mRoot, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, gearCol, 0, 0f, 0.95f, -0.15f, 0f, 0f, 0f, 0.18f, 0.10f, 0.075f)
 
+        // Athletic 3/4 Upper Torso (Rolled-Sleeve Combat Shirt + MOLLE Plate Carrier)
         Matrix.setIdentityM(mWaist, 0)
-        Matrix.translateM(mWaist, 0, mRoot, 0, 0f, 0.98f + sin(elapsed * 1.8f) * 0.008f, 0f)
-        applyEulerXYZ(mWaist, sin(elapsed * 1.8f) * 0.014f, -0.18f, 0f)
+        Matrix.translateM(mWaist, 0, mRoot, 0, 0f, 0.98f + breathe, 0f)
+        applyEulerXYZ(mWaist, sin(elapsed * 1.75f) * 0.012f, -0.22f, 0f)
 
-        setPbrUniforms(PbrParams(0.05f, 0.84f, 0.08f, 1.1f))
-        drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.sleeveTex, clothCol, 0, 0f, 0.26f, 0f, 0f, 0f, 0f, 0.49f, 0.55f, 0.29f)
-        setPbrUniforms(PbrParams(0.68f, 0.38f, 0.45f, 0.8f))
-        drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.gunMetalTex, armorCol, 0, 0f, 0.27f, 0f, 0f, 0f, 0f, 0.52f, 0.43f, 0.33f)
-        setPbrUniforms(PbrParams(0.9f, 0.22f, 0.78f, 0.4f))
-        drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.brassTex, goldCol, 0x664400, 0f, 0.38f, 0.165f, 0f, 0f, 0f, 0.18f, 0.045f, 0.03f)
-        setPbrUniforms(PbrParams(0.18f, 0.56f, 0.2f, 0.9f))
-        drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, gearCol, 0, 0f, 0.16f, 0.175f, 0f, 0f, 0f, 0.38f, 0.145f, 0.065f)
-        drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, gearCol, 0, 0f, 0.29f, -0.2f, 0f, 0f, 0f, 0.34f, 0.36f, 0.15f)
+        // Combat shirt inner torso + open collar
+        setPbrUniforms(PbrParams(0.04f, 0.84f, 0.08f, 1.05f))
+        drawLitShape(mWaist, PrimitiveShape.ARMOR_PLATE, textures.multicamTex, shirtCol, 0, 0f, 0.29f, 0f, 0f, 0f, 0f, 0.48f, 0.56f, 0.28f)
+        drawLitShape(mWaist, PrimitiveShape.CYLINDER, textures.multicamTex, shirtCol, 0, 0f, 0.56f, -0.01f, 0f, 0f, 0f, 0.20f, 0.085f, 0.20f)
+        drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, gearCol, 0, 0f, 0.54f, 0.06f, 0.25f, 0f, 0f, 0.10f, 0.08f, 0.08f)
 
+        // Heavy MOLLE Plate Carrier shell
+        setPbrUniforms(PbrParams(0.14f, 0.64f, 0.18f, 1.1f))
+        drawLitShape(mWaist, PrimitiveShape.ARMOR_PLATE, textures.molleVestTex, vestCol, 0, 0f, 0.30f, 0.005f, 0f, 0f, 0f, 0.515f, 0.43f, 0.315f)
+        // Padded shoulder straps + carabiner & D-ring
+        drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.molleVestTex, vestCol, 0, -0.15f, 0.525f, 0f, 0f, 0f, -0.14f, 0.10f, 0.05f, 0.22f)
+        drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.molleVestTex, vestCol, 0,  0.15f, 0.525f, 0f, 0f, 0f,  0.14f, 0.10f, 0.05f, 0.22f)
+        setPbrUniforms(PbrParams(0.85f, 0.24f, 0.78f, 0.4f))
+        drawLitShape(mWaist, PrimitiveShape.RING, textures.gunMetalTex, metalCol, 0, 0.145f, 0.45f, 0.135f, 0.2f, 0.1f, 0f, 0.036f, 0.048f, 0.016f)
+
+        // Admin Velcro patch panel + 3 front AR/AK magazine pouches + mags peeking out
+        setPbrUniforms(PbrParams(0.12f, 0.66f, 0.18f, 1.0f))
+        drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.molleVestTex, 0x8A7F68, 0, 0f, 0.385f, 0.155f, -0.06f, 0f, 0f, 0.175f, 0.09f, 0.035f)
+        for (pIdx in -1..1) {
+            val px = pIdx * 0.088f
+            setPbrUniforms(PbrParams(0.15f, 0.62f, 0.18f, 1.05f))
+            drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.molleVestTex, vestCol, 0, px, 0.19f, 0.165f, 0f, 0f, 0f, 0.075f, 0.135f, 0.06f)
+            setPbrUniforms(PbrParams(0.28f, 0.42f, 0.32f, 0.8f))
+            drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, 0x181C22, 0, px, 0.255f, 0.168f, -0.06f, 0f, 0f, 0.054f, 0.065f, 0.036f)
+        }
+        // Chest Tactical Radio + PTT switch + Whip Antenna
+        setPbrUniforms(PbrParams(0.24f, 0.40f, 0.36f, 0.7f))
+        drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, gearCol, 0, -0.155f, 0.35f, 0.145f, 0f, 0.2f, 0.08f, 0.06f, 0.115f, 0.045f)
+        drawLitShape(mWaist, PrimitiveShape.CYLINDER, textures.polymerTex, 0x12151A, 0, -0.17f, 0.48f, 0.135f, 0f, 0f, 0.12f, 0.010f, 0.18f, 0.010f)
+        drawLitShape(mWaist, PrimitiveShape.CUBE, textures.whiteTex, 0x22C55E, 0x16A34A, -0.15f, 0.385f, 0.170f, 0f, 0.2f, 0f, 0.012f, 0.012f, 0.008f)
+
+        // Rear Tactical Assault Backpack + Hydration Pouch
+        setPbrUniforms(PbrParams(0.14f, 0.65f, 0.16f, 1.05f))
+        drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.molleVestTex, 0x3A3830, 0, 0f, 0.31f, -0.195f, 0f, 0f, 0f, 0.32f, 0.38f, 0.14f)
+        drawLitShape(mWaist, PrimitiveShape.CYLINDER, textures.multicamTex, pantsCol, 0, 0f, 0.14f, -0.21f, 0f, 0f, halfPi, 0.095f, 0.29f, 0.095f)
+
+        // Iconic Ghost Head: Neck Balaclava + Skull Balaclava + Sunglasses + Comms Headset & Boom Mic
         Matrix.setIdentityM(mSub, 0)
-        Matrix.translateM(mSub, 0, mWaist, 0, 0f, 0.65f, 0f)
-        applyEulerXYZ(mSub, sin(elapsed * 1.1f) * 0.025f, 0.16f, 0f)
-        drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, gearCol, 0, 0f, 0f, 0f, 0f, 0f, 0f, 0.24f, 0.25f, 0.25f)
-        setPbrUniforms(PbrParams(0.68f, 0.38f, 0.45f, 0.8f))
-        drawLitShape(mSub, PrimitiveShape.SPHERE, textures.gunMetalTex, armorCol, 0, 0f, 0.055f, -0.01f, 0f, 0f, 0f, 0.336f, 0.302f, 0.363f)
-        setPbrUniforms(PbrParams(0.9f, 0.22f, 0.78f, 0.4f))
-        drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.brassTex, goldCol, 0x553A00, 0f, 0.1f, 0.145f, 0f, 0f, 0f, 0.065f, 0.055f, 0.04f)
-        setPbrUniforms(PbrParams(0.15f, 0.12f, 0.9f, 0.1f))
-        drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.opticLensTex, visorCol, 0x00D9FF, 0f, 0.015f, 0.125f, 0f, 0f, 0f, 0.22f, 0.075f, 0.06f)
+        Matrix.translateM(mSub, 0, mWaist, 0, 0f, 0.65f, 0.01f)
+        applyEulerXYZ(mSub, 0.05f + sin(elapsed * 1.15f) * 0.018f, 0.21f, 0f)
 
-        // Arms
+        // Knit balaclava neck
+        setPbrUniforms(PbrParams(0.04f, 0.88f, 0.06f, 0.9f))
+        drawLitShape(mSub, PrimitiveShape.TAPERED_LIMB, textures.polymerTex, 0x1D2128, 0, 0f, -0.08f, -0.01f, 0f, 0f, 0f, 0.15f, 0.15f, 0.15f)
+        // Sculpted Skull Balaclava Head
+        setPbrUniforms(PbrParams(0.04f, 0.82f, 0.08f, 0.95f))
+        drawLitShape(mSub, PrimitiveShape.TAC_HEAD, textures.skullMaskTex, 0xFFFFFF, 0, 0f, 0.045f, 0.005f, 0f, 0f, 0f, 0.245f, 0.275f, 0.265f)
+
+        // Sleek Dark Ballistic Sunglasses
+        setPbrUniforms(PbrParams(0.20f, 0.35f, 0.45f, 0.4f))
+        drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, 0x14181F, 0, 0f, 0.078f, 0.118f, 0.05f, 0f, 0f, 0.195f, 0.016f, 0.035f)
+        setPbrUniforms(PbrParams(0.25f, 0.08f, 0.95f, 0.05f))
+        drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.visorReflectTex, 0x2C3E50, 0x050C14, -0.048f, 0.062f, 0.122f, 0.08f, -0.14f, 0f, 0.078f, 0.042f, 0.025f)
+        drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.visorReflectTex, 0x2C3E50, 0x050C14,  0.048f, 0.062f, 0.122f, 0.08f,  0.14f, 0f, 0.078f, 0.042f, 0.025f)
+
+        // Tactical Comms Headset (headband + ear-cups + boom mic)
+        setPbrUniforms(PbrParams(0.22f, 0.44f, 0.35f, 0.8f))
+        drawLitShape(mSub, PrimitiveShape.RING, textures.polymerTex, 0x3A3F38, 0, 0f, 0.065f, 0f, 0f, 0f, 0f, 0.255f, 0.275f, 0.042f)
+        drawLitShape(mSub, PrimitiveShape.CYLINDER, textures.gunMetalTex, 0x3D433C, 0, -0.118f, 0.045f, 0f, 0f, 0f, halfPi, 0.095f, 0.045f, 0.105f)
+        drawLitShape(mSub, PrimitiveShape.CYLINDER, textures.gunMetalTex, 0x3D433C, 0,  0.118f, 0.045f, 0f, 0f, 0f, halfPi, 0.095f, 0.045f, 0.105f)
+        drawLitShape(mSub, PrimitiveShape.CYLINDER, textures.polymerTex, 0x14171C, 0, -0.126f, 0.015f, 0.075f, 1.15f, -0.58f, 0f, 0.012f, 0.135f, 0.012f)
+        drawLitShape(mSub, PrimitiveShape.SPHERE, textures.polymerTex, 0x101216, 0, -0.055f, -0.015f, 0.132f, 0f, 0f, 0f, 0.024f, 0.022f, 0.028f)
+
+        // Arms: Rolled Combat Sleeves -> Exposed Forearms -> Wrist GPS -> Tactical Gloves -> Weapon
+        val isMelee = snapLobbyShowcaseMode == "melee"
+        val lShoulder = floatArrayOf(-0.265f, 0.485f, 0.00f)
+        val rShoulder = floatArrayOf( 0.265f, 0.485f, 0.00f)
+        val lElbow: FloatArray
+        val lHand: FloatArray
+        val rElbow: FloatArray
+        val rHand: FloatArray
+
+        if (isMelee) {
+            lElbow = floatArrayOf(-0.33f, 0.24f, 0.04f)
+            lHand  = floatArrayOf(-0.21f, 0.14f, 0.19f)
+            rElbow = floatArrayOf( 0.35f, 0.26f, 0.05f)
+            rHand  = floatArrayOf( 0.25f, 0.26f, 0.29f)
+        } else {
+            lElbow = floatArrayOf(-0.34f, 0.22f, 0.06f)
+            lHand  = floatArrayOf(-0.17f, 0.13f, 0.33f)
+            rElbow = floatArrayOf( 0.34f, 0.23f, 0.04f)
+            rHand  = floatArrayOf( 0.11f, 0.18f, 0.24f)
+        }
+
+        // Upper arm sleeves + rolled cuffs
+        setPbrUniforms(PbrParams(0.04f, 0.84f, 0.08f, 1.05f))
+        drawLimbBetween(mWaist, PrimitiveShape.TAPERED_LIMB, textures.multicamTex, shirtCol, 0, lShoulder[0], lShoulder[1], lShoulder[2], lElbow[0], lElbow[1], lElbow[2], 0.145f, 0.145f)
+        drawLimbBetween(mWaist, PrimitiveShape.TAPERED_LIMB, textures.multicamTex, shirtCol, 0, rShoulder[0], rShoulder[1], rShoulder[2], rElbow[0], rElbow[1], rElbow[2], 0.145f, 0.145f)
+        // Rolled sleeve cuff rings near elbows
+        drawLitShape(mWaist, PrimitiveShape.CYLINDER, textures.multicamTex, 0x8F8A72, 0, lElbow[0], lElbow[1] + 0.03f, lElbow[2], 0.2f, 0f, -0.25f, 0.128f, 0.055f, 0.128f)
+        drawLitShape(mWaist, PrimitiveShape.CYLINDER, textures.multicamTex, 0x8F8A72, 0, rElbow[0], rElbow[1] + 0.03f, rElbow[2], 0.2f, 0f,  0.25f, 0.128f, 0.055f, 0.128f)
+
+        // Exposed muscular forearms
+        setPbrUniforms(PbrParams(0.02f, 0.68f, 0.14f, 0.7f))
+        drawLimbBetween(mWaist, PrimitiveShape.TAPERED_LIMB, textures.forearmSkinTex, skinCol, 0, lElbow[0], lElbow[1], lElbow[2], lHand[0], lHand[1], lHand[2], 0.112f, 0.112f)
+        drawLimbBetween(mWaist, PrimitiveShape.TAPERED_LIMB, textures.forearmSkinTex, skinCol, 0, rElbow[0], rElbow[1], rElbow[2], rHand[0], rHand[1], rHand[2], 0.112f, 0.112f)
+
+        // Left forearm tactical GPS wrist display
+        val lWristX = lElbow[0] * 0.30f + lHand[0] * 0.70f
+        val lWristY = lElbow[1] * 0.30f + lHand[1] * 0.70f
+        val lWristZ = lElbow[2] * 0.30f + lHand[2] * 0.70f
+        setPbrUniforms(PbrParams(0.18f, 0.50f, 0.25f, 0.8f))
+        drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, gearCol, 0, lWristX, lWristY, lWristZ, 0.2f, -0.5f, 0f, 0.095f, 0.075f, 0.10f)
+        setPbrUniforms(PbrParams(0.10f, 0.15f, 0.85f, 0.1f))
+        drawLitShape(mWaist, PrimitiveShape.QUAD, textures.watchDialTex, 0xFFFFFF, 0x164E63, lWristX - 0.02f, lWristY + 0.028f, lWristZ + 0.044f, -0.45f, -0.35f, 0f, 0.048f, 0.048f, 0.01f)
+
+        // Tactical hard-knuckle gloves
+        setPbrUniforms(PbrParams(0.16f, 0.56f, 0.22f, 0.9f))
+        drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.gloveTex, 0x2B3038, 0, lHand[0], lHand[1], lHand[2], 0.2f, 0.4f, 0f, 0.088f, 0.082f, 0.105f)
+        drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.gloveTex, 0x2B3038, 0, rHand[0], rHand[1], rHand[2], 0.2f, -0.4f, 0f, 0.088f, 0.082f, 0.105f)
+
+        // Hero Weapon / Melee Hold
         Matrix.setIdentityM(mSub, 0)
-        Matrix.translateM(mSub, 0, mWaist, 0, -0.31f, 0.46f, 0f)
-        setPbrUniforms(PbrParams(0.68f, 0.38f, 0.45f, 0.8f))
-        drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.gunMetalTex, armorCol, 0, 0f, 0f, 0f, 0f, 0f, 0f, 0.15f, 0.14f, 0.19f)
-        setPbrUniforms(PbrParams(0.05f, 0.84f, 0.08f, 1.1f))
-        drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.sleeveTex, clothCol, 0, 0.11f, -0.17f, 0.2f, -1.02f, 0f, -0.45f, 0.13f, 0.44f, 0.13f)
-        setPbrUniforms(PbrParams(0.18f, 0.56f, 0.2f, 0.9f))
-        drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.gloveTex, gearCol, 0, 0.21f, -0.25f, 0.34f, 0f, 0f, 0f, 0.09f, 0.09f, 0.11f)
-
-        Matrix.setIdentityM(mSub, 0)
-        Matrix.translateM(mSub, 0, mWaist, 0, 0.31f, 0.46f, 0f)
-        setPbrUniforms(PbrParams(0.68f, 0.38f, 0.45f, 0.8f))
-        drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.gunMetalTex, armorCol, 0, 0f, 0f, 0f, 0f, 0f, 0f, 0.15f, 0.14f, 0.19f)
-        setPbrUniforms(PbrParams(0.05f, 0.84f, 0.08f, 1.1f))
-        drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.sleeveTex, clothCol, 0, -0.08f, -0.18f, 0.18f, -1.08f, 0f, 0.25f, 0.13f, 0.44f, 0.13f)
-        setPbrUniforms(PbrParams(0.18f, 0.56f, 0.2f, 0.9f))
-        drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.gloveTex, gearCol, 0, -0.12f, -0.26f, 0.29f, 0f, 0f, 0f, 0.09f, 0.09f, 0.11f)
-
-        Matrix.setIdentityM(mSub, 0)
-        Matrix.translateM(mSub, 0, mWaist, 0, 0.02f, 0.21f, 0.32f)
-        applyEulerXYZ(mSub, 0.08f, 1.72f, -0.06f)
-
-        if (snapLobbyShowcaseMode == "melee") {
+        if (isMelee) {
+            Matrix.translateM(mSub, 0, mWaist, 0, rHand[0], rHand[1] + 0.02f, rHand[2] + 0.02f)
+            applyEulerXYZ(mSub, -0.42f, -0.35f, -0.25f)
             val mId = snapSelectedMelee
             val sc = when (mId) {
                 MeleeId.KATANA -> 0.62f
                 MeleeId.WRENCH -> 0.88f
                 MeleeId.KNIFE -> 0.95f
             }
-            applyEulerXYZ(mSub, -0.35f, -0.55f, -0.35f)
             Matrix.scaleM(mSub, 0, sc, sc, sc)
             drawModelParts(mSub, WeaponBlueprintFactory.meleeParts.getValue(mId), snapSelectedSkin, null, 0f, 0f, 0f, 0f, true)
         } else {
+            Matrix.translateM(mSub, 0, mWaist, 0, 0.025f, 0.215f, 0.295f)
+            Matrix.rotateM(mSub, 0, radToDeg(1.88f), 0f, 1f, 0f)
+            Matrix.rotateM(mSub, 0, radToDeg(-0.42f), 1f, 0f, 0f)
+            Matrix.rotateM(mSub, 0, radToDeg(0.16f), 0f, 0f, 1f)
             val wId = snapSelectedWeapon
             val sc = when (wId) {
-                WeaponId.DEAGLE -> 1.05f
+                WeaponId.DEAGLE -> 1.02f
                 WeaponId.AWP -> 0.72f
-                WeaponId.SHOTGUN -> 0.82f
+                WeaponId.SHOTGUN -> 0.84f
                 else -> 0.88f
             }
             Matrix.scaleM(mSub, 0, sc, sc, sc)
             val mount = GameEngine.WEAPON_MOUNTS.getValue(wId)
             drawModelParts(mSub, WeaponBlueprintFactory.weaponParts.getValue(wId), snapSelectedSkin, mount, 0f, 0f, 0f, 0f, true)
         }
+    }
+
+    private fun drawLimbBetween(
+        parentMatrix: FloatArray,
+        shape: PrimitiveShape,
+        texId: Int,
+        tintHex: Int,
+        emissiveHex: Int,
+        x0: Float, y0: Float, z0: Float,
+        x1: Float, y1: Float, z1: Float,
+        widthX: Float,
+        widthZ: Float
+    ) {
+        val dx = x0 - x1
+        val dy = y0 - y1
+        val dz = z0 - z1
+        val len = max(0.001f, sqrt(dx * dx + dy * dy + dz * dz))
+        val uyX = dx / len
+        val uyY = dy / len
+        val uyZ = dz / len
+
+        var refX = 0f; var refY = 0f; var refZ = 1f
+        if (abs(uyZ) > 0.94f) {
+            refX = 1f; refY = 0f; refZ = 0f
+        }
+        var uxX = uyY * refZ - uyZ * refY
+        var uxY = uyZ * refX - uyX * refZ
+        var uxZ = uyX * refY - uyY * refX
+        val uLen = max(1e-5f, sqrt(uxX * uxX + uxY * uxY + uxZ * uxZ))
+        uxX /= uLen; uxY /= uLen; uxZ /= uLen
+
+        val uzX = uxY * uyZ - uxZ * uyY
+        val uzY = uxZ * uyX - uxX * uyZ
+        val uzZ = uxX * uyY - uxY * uyX
+
+        mLimbTmp[0] = uxX * widthX;  mLimbTmp[4] = uyX * len; mLimbTmp[8]  = uzX * widthZ; mLimbTmp[12] = (x0 + x1) * 0.5f
+        mLimbTmp[1] = uxY * widthX;  mLimbTmp[5] = uyY * len; mLimbTmp[9]  = uzY * widthZ; mLimbTmp[13] = (y0 + y1) * 0.5f
+        mLimbTmp[2] = uxZ * widthX;  mLimbTmp[6] = uyZ * len; mLimbTmp[10] = uzZ * widthZ; mLimbTmp[14] = (z0 + z1) * 0.5f
+        mLimbTmp[3] = 0f;            mLimbTmp[7] = 0f;        mLimbTmp[11] = 0f;           mLimbTmp[15] = 1f
+
+        Matrix.multiplyMM(mPart, 0, parentMatrix, 0, mLimbTmp, 0)
+        setLitModelAndNormal(mPart)
+        GLES30.glUniform4f(uLitTintLoc, redF(tintHex), greenF(tintHex), blueF(tintHex), 1f)
+        GLES30.glUniform3f(uLitEmissiveLoc, redF(emissiveHex), greenF(emissiveHex), blueF(emissiveHex))
+        GLES30.glUniform1f(uLitIsWaterLoc, 0f)
+        bindTexture2D(texId)
+        drawVbo(primitives.get(shape))
     }
 
     // ==================== FIRST-PERSON VIEWMODEL ====================
@@ -1163,6 +1411,7 @@ private class StrikeZoneRenderer(
     // ==================== BOTS RENDERING (MAIN + SHADOW) ====================
 
     private fun drawBotsOpaque() {
+        GLES30.glUniform1f(uLitStudioLightLoc, 0.34f)
         for (i in 0 until snapBotCount) {
             val bot = snapBots[i]
             val isCrystalDeath = !bot.alive && bot.deathStyle == BotDeathStyle.DIAMOND
@@ -1188,27 +1437,51 @@ private class StrikeZoneRenderer(
             Matrix.translateM(mRoot, 0, bot.posX + jx, bot.posY, bot.posZ + jz)
             Matrix.rotateM(mRoot, 0, radToDeg(bot.yaw), 0f, 1f, 0f)
 
-            val armorCol = when (bot.team) {
-                Team.BLUE -> 0x1D4F8C
-                Team.RED -> 0x8C1E24
-                Team.FFA -> 0x6E3A8C
+            // 4 CoD-inspired operator archetypes: 0=Ghost, 1=Heavy Breacher, 2=Spec-Ops NVG, 3=Recon
+            val archetype = (bot.id.hashCode() and 0x7FFFFFFF) % 4
+
+            val vestCol = when (bot.team) {
+                Team.BLUE -> when (archetype) {
+                    0 -> 0x354B6B
+                    1 -> 0x264A78
+                    2 -> 0x2F445C
+                    else -> 0x3A4F59
+                }
+                Team.RED -> when (archetype) {
+                    0 -> 0x6E272A
+                    1 -> 0x822326
+                    2 -> 0x5C262B
+                    else -> 0x6B302C
+                }
+                Team.FFA -> when (archetype) {
+                    0 -> 0x4E463B
+                    1 -> 0x544438
+                    2 -> 0x483E59
+                    else -> 0x465242
+                }
             }
-            val clothCol = when (bot.team) {
-                Team.BLUE -> 0x29384D
-                Team.RED -> 0x3B2A2D
-                Team.FFA -> 0x363042
+            val uniformCol = when (bot.team) {
+                Team.BLUE -> if (archetype == 2) 0x5E6F85 else 0x556373
+                Team.RED -> if (archetype == 2) 0x524547 else 0x634848
+                Team.FFA -> if (archetype == 0) 0x9C9680 else 0x6E6C5E
             }
+            val uniformTex = if (archetype == 2 || bot.team == Team.BLUE) textures.urbanCamoTex else textures.multicamTex
             val visorCol = when (bot.team) {
-                Team.BLUE -> 0x00D9FF
-                Team.RED -> 0xFF4B2B
-                Team.FFA -> 0xFFAA00
+                Team.BLUE -> 0x38BDF8
+                Team.RED -> 0xFF5238
+                Team.FFA -> 0xFBBF24
             }
-            val gearCol = 0x17191C
+            val visorEmissiveBase = when (bot.team) {
+                Team.BLUE -> 0x0EA5E9
+                Team.RED -> 0xCC2914
+                Team.FFA -> 0xB45309
+            }
+            val gearCol = 0x1E2228
+            val skinCol = 0xE6C2AC
 
             var bodyY = 0f
             var bodyRotX = 0f
             var bodyRotZ = 0f
-            val bodyScale = 1f
 
             if (!bot.alive && !isCrystalDeath) {
                 val t = min(1f, bot.deathElapsed / 0.44f)
@@ -1227,7 +1500,6 @@ private class StrikeZoneRenderer(
             Matrix.translateM(mBody, 0, mRoot, 0, 0f, bodyY, 0f)
             if (!bot.alive && !isCrystalDeath) {
                 applyEulerXYZ(mBody, bodyRotX, 0f, bodyRotZ)
-                Matrix.scaleM(mBody, 0, bodyScale, bodyScale, bodyScale)
             } else if (bot.slideTimer > 0f) {
                 Matrix.rotateM(mBody, 0, radToDeg(bodyRotX), 1f, 0f, 0f)
             }
@@ -1245,29 +1517,40 @@ private class StrikeZoneRenderer(
                 abs(sin(bot.walkPhase)) * 0.052f * walkW - bot.crouchAmount * 0.04f
             } else 0f
 
+            // Articulated Legs with Tapered Thighs/Calves, Knee Pads, Drop-Leg Holster & Combat Boots
             for (side in intArrayOf(-1, 1)) {
                 val hipAngle = if (!preservePose) 0f else if (bot.slideTimer > 0f) (if (side < 0) 0.35f else 0.12f) else ((if (side < 0) stride else -stride) - crouchHip)
                 val kneeAngle = if (!preservePose) 0f else if (bot.slideTimer > 0f) (if (side < 0) 0.45f else 1.25f) else ((if (side < 0) lKnee else rKnee) + crouchKnee)
 
                 Matrix.setIdentityM(mSub, 0)
-                Matrix.translateM(mSub, 0, mBody, 0, side * 0.13f, 0.88f, 0f)
+                Matrix.translateM(mSub, 0, mBody, 0, side * 0.135f, 0.90f, 0f)
                 Matrix.rotateM(mSub, 0, radToDeg(hipAngle), 1f, 0f, 0f)
-                setPbrUniforms(PbrParams(0.04f, 0.85f, 0.08f, 1.1f))
-                drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.sleeveTex, clothCol, 0, 0f, -0.21f, 0f, 0f, 0f, 0f, 0.18f, 0.42f, 0.2f)
+                setPbrUniforms(PbrParams(0.04f, 0.84f, 0.09f, 1.05f))
+                drawLitShape(mSub, PrimitiveShape.TAPERED_LIMB, uniformTex, uniformCol, 0, 0f, -0.21f, 0f, 0f, 0f, 0f, 0.18f, 0.44f, 0.19f)
+                setPbrUniforms(PbrParams(0.16f, 0.54f, 0.22f, 0.9f))
+                if (side > 0) {
+                    drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, gearCol, 0, 0.095f, -0.20f, 0.01f, 0f, 0f, 0f, 0.055f, 0.18f, 0.115f)
+                } else if (archetype == 1 || archetype == 2) {
+                    drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.molleVestTex, vestCol, 0, -0.092f, -0.21f, 0f, 0f, 0f, 0f, 0.05f, 0.16f, 0.12f)
+                }
 
                 Matrix.setIdentityM(mSub2, 0)
                 Matrix.translateM(mSub2, 0, mSub, 0, 0f, -0.42f, 0f)
                 Matrix.rotateM(mSub2, 0, radToDeg(kneeAngle), 1f, 0f, 0f)
-                setPbrUniforms(PbrParams(0.18f, 0.52f, 0.2f, 0.9f))
-                drawLitShape(mSub2, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, gearCol, 0, 0f, -0.02f, 0.015f, 0f, 0f, 0f, 0.19f, 0.12f, 0.22f)
-                setPbrUniforms(PbrParams(0.04f, 0.85f, 0.08f, 1.1f))
-                drawLitShape(mSub2, PrimitiveShape.CHAMFER_CUBE, textures.sleeveTex, clothCol, 0, 0f, -0.2f, 0f, 0f, 0f, 0f, 0.16f, 0.34f, 0.18f)
-                setPbrUniforms(PbrParams(0.18f, 0.52f, 0.2f, 0.9f))
-                drawLitShape(mSub2, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, gearCol, 0, 0f, -0.39f, 0.03f, 0f, 0f, 0f, 0.17f, 0.14f, 0.26f)
+                setPbrUniforms(PbrParams(0.20f, 0.46f, 0.26f, 0.85f))
+                drawLitShape(mSub2, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, 0x262B33, 0, 0f, -0.015f, 0.068f, 0f, 0f, 0f, 0.13f, 0.12f, 0.055f)
+                setPbrUniforms(PbrParams(0.04f, 0.84f, 0.09f, 1.05f))
+                drawLitShape(mSub2, PrimitiveShape.TAPERED_LIMB, uniformTex, uniformCol, 0, 0f, -0.20f, 0f, 0f, 0f, 0f, 0.15f, 0.36f, 0.16f)
+                setPbrUniforms(PbrParams(0.14f, 0.56f, 0.20f, 0.9f))
+                drawLitShape(mSub2, PrimitiveShape.TAPERED_LIMB, textures.combatBootTex, 0x3D352E, 0, 0f, -0.35f, 0f, 0f, 0f, 0f, 0.135f, 0.15f, 0.14f)
+                drawLitShape(mSub2, PrimitiveShape.CHAMFER_CUBE, textures.combatBootTex, 0x2D2620, 0, 0f, -0.415f, 0.04f, 0f, 0f, 0f, 0.13f, 0.09f, 0.24f)
             }
 
-            setPbrUniforms(PbrParams(0.18f, 0.52f, 0.2f, 0.9f))
-            drawLitShape(mBody, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, gearCol, 0, 0f, 0.92f + bob, 0f, 0f, 0f, 0f, 0.42f, 0.16f, 0.25f)
+            // Pelvis & Tactical War-Belt
+            setPbrUniforms(PbrParams(0.04f, 0.84f, 0.09f, 1.05f))
+            drawLitShape(mBody, PrimitiveShape.ARMOR_PLATE, uniformTex, uniformCol, 0, 0f, 0.90f + bob, 0f, 0f, 0f, 0f, 0.39f, 0.17f, 0.24f)
+            setPbrUniforms(PbrParams(0.18f, 0.54f, 0.22f, 0.9f))
+            drawLitShape(mBody, PrimitiveShape.CHAMFER_CUBE, textures.molleVestTex, vestCol, 0, 0f, 0.95f + bob, 0f, 0f, 0f, 0f, 0.41f, 0.07f, 0.265f)
 
             val upperRotY = if (preservePose && bot.slideTimer <= 0f) cos(bot.walkPhase) * 0.06f * walkW else 0f
             val upperRotX = if (preservePose && bot.slideTimer <= 0f) 0.07f * walkW + bot.crouchAmount * 0.22f else 0f
@@ -1276,51 +1559,149 @@ private class StrikeZoneRenderer(
             Matrix.rotateM(mWaist, 0, radToDeg(upperRotY), 0f, 1f, 0f)
             Matrix.rotateM(mWaist, 0, radToDeg(upperRotX), 1f, 0f, 0f)
 
-            setPbrUniforms(PbrParams(0.04f, 0.85f, 0.08f, 1.1f))
-            drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.sleeveTex, clothCol, 0, 0f, 0.26f, 0f, 0f, 0f, 0f, 0.48f, 0.54f, 0.28f)
-            setPbrUniforms(PbrParams(0.68f, 0.36f, 0.45f, 0.8f))
-            drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.gunMetalTex, armorCol, 0, 0f, 0.27f, 0f, 0f, 0f, 0f, 0.51f, 0.42f, 0.32f)
-            setPbrUniforms(PbrParams(0.18f, 0.52f, 0.2f, 0.9f))
-            drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, gearCol, 0, 0f, 0.16f, 0.17f, 0f, 0f, 0f, 0.36f, 0.14f, 0.06f)
-            drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, gearCol, 0, 0f, 0.29f, -0.19f, 0f, 0f, 0f, 0.32f, 0.34f, 0.14f)
+            // Athletic Combat Shirt + Heavy MOLLE Plate Carrier + Pouches / Shotgun Shells
+            setPbrUniforms(PbrParams(0.04f, 0.84f, 0.08f, 1.05f))
+            drawLitShape(mWaist, PrimitiveShape.ARMOR_PLATE, uniformTex, uniformCol, 0, 0f, 0.28f, 0f, 0f, 0f, 0f, 0.47f, 0.55f, 0.27f)
+            setPbrUniforms(PbrParams(0.18f, 0.58f, 0.22f, 1.05f))
+            drawLitShape(mWaist, PrimitiveShape.ARMOR_PLATE, textures.molleVestTex, vestCol, 0, 0f, 0.29f, 0.005f, 0f, 0f, 0f, 0.51f, 0.42f, 0.31f)
+            // Shoulder straps & rear backpack
+            drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.molleVestTex, vestCol, 0, -0.145f, 0.515f, 0f, 0f, 0f, -0.14f, 0.095f, 0.045f, 0.21f)
+            drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.molleVestTex, vestCol, 0,  0.145f, 0.515f, 0f, 0f, 0f,  0.14f, 0.095f, 0.045f, 0.21f)
+            drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.molleVestTex, gearCol, 0, 0f, 0.30f, -0.185f, 0f, 0f, 0f, 0.30f, 0.35f, 0.13f)
 
-            // Head + FAST Helmet + NVG Shroud + Glowing Visor
+            // Front Chest Rig Details by Archetype
+            if (archetype == 1) {
+                // Heavy Breacher: 4 vertical shotgun shells + thick ballistic collar
+                drawLitShape(mWaist, PrimitiveShape.CYLINDER, textures.molleVestTex, vestCol, 0, 0f, 0.53f, 0f, 0f, 0f, 0f, 0.27f, 0.10f, 0.25f)
+                for (sIdx in -1..2) {
+                    val sx = (sIdx - 0.5f) * 0.042f
+                    setPbrUniforms(PbrParams(0.12f, 0.40f, 0.35f, 0.6f))
+                    drawLitShape(mWaist, PrimitiveShape.CYLINDER, textures.polymerTex, 0xC82020, 0, sx, 0.36f, 0.165f, 0f, 0f, 0f, 0.022f, 0.07f, 0.022f)
+                }
+                for (pIdx in -1..1) {
+                    setPbrUniforms(PbrParams(0.16f, 0.60f, 0.20f, 0.9f))
+                    drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, gearCol, 0, pIdx * 0.088f, 0.18f, 0.165f, 0f, 0f, 0f, 0.074f, 0.12f, 0.055f)
+                }
+            } else {
+                // Standard 3 Mag Pouches + Chest Admin Patch + Radio
+                for (pIdx in -1..1) {
+                    setPbrUniforms(PbrParams(0.16f, 0.60f, 0.20f, 0.9f))
+                    drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.molleVestTex, vestCol, 0, pIdx * 0.084f, 0.185f, 0.16f, 0f, 0f, 0f, 0.072f, 0.125f, 0.055f)
+                    drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, 0x16191F, 0, pIdx * 0.084f, 0.245f, 0.162f, -0.05f, 0f, 0f, 0.052f, 0.055f, 0.032f)
+                }
+                drawLitShape(mWaist, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, gearCol, 0, -0.145f, 0.35f, 0.14f, 0f, 0.2f, 0f, 0.055f, 0.105f, 0.042f)
+                drawLitShape(mWaist, PrimitiveShape.CYLINDER, textures.polymerTex, 0x111418, 0, -0.16f, 0.46f, 0.13f, 0f, 0f, 0.1f, 0.009f, 0.15f, 0.009f)
+            }
+
+            // Head & Archetype Headgear (Skull Balaclava / Breacher Helmet / NVG Spec-Ops / Recon Cap)
             Matrix.setIdentityM(mSub, 0)
-            Matrix.translateM(mSub, 0, mWaist, 0, 0f, 0.64f, 0f)
-            drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.polymerTex, gearCol, 0, 0f, 0f, 0f, 0f, 0f, 0f, 0.24f, 0.25f, 0.25f)
-            setPbrUniforms(PbrParams(0.68f, 0.36f, 0.45f, 0.8f))
-            drawLitShape(mSub, PrimitiveShape.SPHERE, textures.gunMetalTex, armorCol, 0, 0f, 0.05f, -0.01f, 0f, 0f, 0f, 0.33f, 0.297f, 0.356f)
-            drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.gunMetalTex, gearCol, 0, 0f, 0.11f, 0.15f, 0f, 0f, 0f, 0.06f, 0.05f, 0.04f)
-            val visorGlow = when {
+            Matrix.translateM(mSub, 0, mWaist, 0, 0f, 0.64f, 0.01f)
+            setPbrUniforms(PbrParams(0.04f, 0.86f, 0.08f, 0.95f))
+            drawLitShape(mSub, PrimitiveShape.TAPERED_LIMB, textures.polymerTex, gearCol, 0, 0f, -0.08f, -0.01f, 0f, 0f, 0f, 0.145f, 0.14f, 0.145f)
+            val headTex = if (archetype == 0) textures.skullMaskTex else textures.halfMaskTex
+            drawLitShape(mSub, PrimitiveShape.TAC_HEAD, headTex, 0xFFFFFF, 0, 0f, 0.04f, 0.005f, 0f, 0f, 0f, 0.24f, 0.265f, 0.255f)
+
+            val visorTint = when {
                 crackAmount > 0.2f -> 0xE0FCFF
                 isCrystalDeath -> 0xA855F7
                 else -> visorCol
             }
-            setPbrUniforms(PbrParams(0.15f, 0.12f, 0.9f, 0.1f))
-            drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.opticLensTex, visorGlow, visorGlow, 0f, 0.015f, 0.12f, 0f, 0f, 0f, 0.21f, 0.075f, 0.06f)
+            val visorEmissive = when {
+                crackAmount > 0.2f -> 0xE0FCFF
+                isCrystalDeath -> 0xA855F7
+                else -> visorEmissiveBase
+            }
 
-            // Arms + Multi-Part Detailed Weapon
+            when (archetype) {
+                0 -> {
+                    // Ghost: Tactical dark sunglasses (with subtle team rim tint) + comms headset + boom mic
+                    setPbrUniforms(PbrParams(0.24f, 0.12f, 0.92f, 0.08f))
+                    drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.visorReflectTex, visorTint, visorEmissive, -0.046f, 0.058f, 0.120f, 0.08f, -0.14f, 0f, 0.075f, 0.038f, 0.024f)
+                    drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.visorReflectTex, visorTint, visorEmissive,  0.046f, 0.058f, 0.120f, 0.08f,  0.14f, 0f, 0.075f, 0.038f, 0.024f)
+                    setPbrUniforms(PbrParams(0.22f, 0.44f, 0.35f, 0.8f))
+                    drawLitShape(mSub, PrimitiveShape.RING, textures.polymerTex, 0x3A3F38, 0, 0f, 0.06f, 0f, 0f, 0f, 0f, 0.25f, 0.27f, 0.04f)
+                    drawLitShape(mSub, PrimitiveShape.CYLINDER, textures.gunMetalTex, 0x3D433C, 0, -0.115f, 0.04f, 0f, 0f, 0f, halfPi, 0.09f, 0.042f, 0.098f)
+                    drawLitShape(mSub, PrimitiveShape.CYLINDER, textures.gunMetalTex, 0x3D433C, 0,  0.115f, 0.04f, 0f, 0f, 0f, halfPi, 0.09f, 0.042f, 0.098f)
+                }
+                1 -> {
+                    // Heavy Breacher: Ballistic Helmet + Flipped Armored Visor Shield
+                    setPbrUniforms(PbrParams(0.55f, 0.38f, 0.42f, 0.8f))
+                    drawLitShape(mSub, PrimitiveShape.TAC_HELMET, textures.gunMetalTex, vestCol, 0, 0f, 0.075f, -0.008f, 0f, 0f, 0f, 0.305f, 0.255f, 0.325f)
+                    setPbrUniforms(PbrParams(0.20f, 0.10f, 0.95f, 0.08f))
+                    drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.visorReflectTex, visorTint, visorEmissive, 0f, 0.052f, 0.128f, 0f, 0f, 0f, 0.20f, 0.062f, 0.042f)
+                }
+                2 -> {
+                    // Spec-Ops: FAST Helmet + Dual NVG Shroud & Tubes + Ballistic Goggles
+                    setPbrUniforms(PbrParams(0.45f, 0.42f, 0.35f, 0.85f))
+                    drawLitShape(mSub, PrimitiveShape.TAC_HELMET, textures.urbanCamoTex, vestCol, 0, 0f, 0.075f, -0.008f, 0f, 0f, 0f, 0.295f, 0.245f, 0.315f)
+                    setPbrUniforms(PbrParams(0.70f, 0.28f, 0.60f, 0.5f))
+                    drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.gunMetalTex, gearCol, 0, 0f, 0.145f, 0.148f, 0f, 0f, 0f, 0.075f, 0.042f, 0.04f)
+                    drawLitShape(mSub, PrimitiveShape.CYLINDER, textures.gunMetalTex, 0x262B33, 0, -0.032f, 0.155f, 0.185f, halfPi, 0f, 0f, 0.028f, 0.075f, 0.028f)
+                    drawLitShape(mSub, PrimitiveShape.CYLINDER, textures.gunMetalTex, 0x262B33, 0,  0.032f, 0.155f, 0.185f, halfPi, 0f, 0f, 0.028f, 0.075f, 0.028f)
+                    setPbrUniforms(PbrParams(0.20f, 0.10f, 0.95f, 0.08f))
+                    drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.visorReflectTex, visorTint, visorEmissive, 0f, 0.055f, 0.122f, 0f, 0f, 0f, 0.185f, 0.052f, 0.035f)
+                }
+                else -> {
+                    // Recon: Tactical Field Cap + Goggles + Headset
+                    setPbrUniforms(PbrParams(0.05f, 0.84f, 0.08f, 1.0f))
+                    drawLitShape(mSub, PrimitiveShape.TAC_HELMET, textures.multicamTex, uniformCol, 0, 0f, 0.075f, -0.006f, 0f, 0f, 0f, 0.275f, 0.215f, 0.295f)
+                    drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.multicamTex, uniformCol, 0, 0f, 0.095f, 0.135f, 0.15f, 0f, 0f, 0.17f, 0.018f, 0.11f)
+                    setPbrUniforms(PbrParams(0.20f, 0.10f, 0.95f, 0.08f))
+                    drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.visorReflectTex, visorTint, visorEmissive, 0f, 0.055f, 0.122f, 0f, 0f, 0f, 0.18f, 0.048f, 0.035f)
+                }
+            }
+
+            // Arms + Tactical Gloves + Multi-Part Weapon
             val meleeSwingPhase = if (bot.meleeSwingTimer > 0f) sin((bot.meleeSwingTimer / 0.34f) * PI.toFloat()) else 0f
             val lArmRotX = if (bot.holdingMelee) 0.18f - meleeSwingPhase * 0.35f else -0.05f * walkW
             val rArmRotX = if (bot.holdingMelee) -0.25f + meleeSwingPhase * 1.35f else (if (bot.flashTimer > 0f) -0.08f else 0f)
             val rArmRotY = if (bot.holdingMelee) meleeSwingPhase * 0.55f else 0f
             val rArmRotZ = if (bot.holdingMelee) meleeSwingPhase * 0.35f else 0f
+            val bareForearms = (archetype == 0 || archetype == 3)
 
+            // Left Arm (supports handguard when holding firearm)
             Matrix.setIdentityM(mSub, 0)
-            Matrix.translateM(mSub, 0, mWaist, 0, -0.31f, 0.46f, 0f)
+            Matrix.translateM(mSub, 0, mWaist, 0, -0.27f, 0.47f, 0f)
             Matrix.rotateM(mSub, 0, radToDeg(lArmRotX), 1f, 0f, 0f)
-            setPbrUniforms(PbrParams(0.68f, 0.36f, 0.45f, 0.8f))
-            drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.gunMetalTex, armorCol, 0, 0f, 0f, 0f, 0f, 0f, 0f, 0.14f, 0.14f, 0.18f)
-            setPbrUniforms(PbrParams(0.04f, 0.85f, 0.08f, 1.1f))
-            drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.sleeveTex, clothCol, 0, 0.05f, -0.16f, 0.18f, -0.95f, 0f, 0f, 0.13f, 0.44f, 0.13f)
+            if (archetype == 1) {
+                setPbrUniforms(PbrParams(0.50f, 0.38f, 0.40f, 0.8f))
+                drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.molleVestTex, vestCol, 0, -0.02f, -0.02f, 0f, 0f, 0f, 0.18f, 0.135f, 0.15f, 0.17f)
+            }
+            val lElbowX = if (bot.holdingMelee) -0.05f else 0.02f
+            val lElbowY = -0.22f
+            val lElbowZ = if (bot.holdingMelee) 0.04f else 0.14f
+            val lHandX = if (bot.holdingMelee) 0.05f else 0.44f
+            val lHandY = if (bot.holdingMelee) -0.17f else -0.18f
+            val lHandZ = if (bot.holdingMelee) 0.24f else 0.54f
+            setPbrUniforms(PbrParams(0.04f, 0.84f, 0.08f, 1.05f))
+            drawLimbBetween(mSub, PrimitiveShape.TAPERED_LIMB, uniformTex, uniformCol, 0, 0f, 0f, 0f, lElbowX, lElbowY, lElbowZ, 0.135f, 0.135f)
+            if (bareForearms) {
+                setPbrUniforms(PbrParams(0.02f, 0.68f, 0.14f, 0.7f))
+                drawLimbBetween(mSub, PrimitiveShape.TAPERED_LIMB, textures.forearmSkinTex, skinCol, 0, lElbowX, lElbowY, lElbowZ, lHandX, lHandY, lHandZ, 0.108f, 0.108f)
+            } else {
+                drawLimbBetween(mSub, PrimitiveShape.TAPERED_LIMB, uniformTex, uniformCol, 0, lElbowX, lElbowY, lElbowZ, lHandX, lHandY, lHandZ, 0.115f, 0.115f)
+            }
+            setPbrUniforms(PbrParams(0.16f, 0.56f, 0.22f, 0.9f))
+            drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.gloveTex, gearCol, 0, lHandX, lHandY, lHandZ, 0f, 0f, 0f, 0.085f, 0.085f, 0.10f)
 
+            // Right Arm
             Matrix.setIdentityM(mSub, 0)
-            Matrix.translateM(mSub, 0, mWaist, 0, 0.31f, 0.46f, 0f)
+            Matrix.translateM(mSub, 0, mWaist, 0, 0.27f, 0.47f, 0f)
             applyEulerXYZ(mSub, rArmRotX, rArmRotY, rArmRotZ)
-            setPbrUniforms(PbrParams(0.68f, 0.36f, 0.45f, 0.8f))
-            drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.gunMetalTex, armorCol, 0, 0f, 0f, 0f, 0f, 0f, 0f, 0.14f, 0.14f, 0.18f)
-            setPbrUniforms(PbrParams(0.04f, 0.85f, 0.08f, 1.1f))
-            drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.sleeveTex, clothCol, 0, -0.04f, -0.16f, 0.16f, -1.05f, 0f, 0f, 0.13f, 0.44f, 0.13f)
+            if (archetype == 1) {
+                setPbrUniforms(PbrParams(0.50f, 0.38f, 0.40f, 0.8f))
+                drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.molleVestTex, vestCol, 0, 0.02f, -0.02f, 0f, 0f, 0f, -0.18f, 0.135f, 0.15f, 0.17f)
+            }
+            setPbrUniforms(PbrParams(0.04f, 0.84f, 0.08f, 1.05f))
+            drawLimbBetween(mSub, PrimitiveShape.TAPERED_LIMB, uniformTex, uniformCol, 0, 0f, 0f, 0f, 0.04f, -0.22f, 0.04f, 0.135f, 0.135f)
+            if (bareForearms) {
+                setPbrUniforms(PbrParams(0.02f, 0.68f, 0.14f, 0.7f))
+                drawLimbBetween(mSub, PrimitiveShape.TAPERED_LIMB, textures.forearmSkinTex, skinCol, 0, 0.04f, -0.22f, 0.04f, -0.07f, -0.17f, 0.29f, 0.108f, 0.108f)
+            } else {
+                drawLimbBetween(mSub, PrimitiveShape.TAPERED_LIMB, uniformTex, uniformCol, 0, 0.04f, -0.22f, 0.04f, -0.07f, -0.17f, 0.29f, 0.115f, 0.115f)
+            }
+            setPbrUniforms(PbrParams(0.16f, 0.56f, 0.22f, 0.9f))
+            drawLitShape(mSub, PrimitiveShape.CHAMFER_CUBE, textures.gloveTex, gearCol, 0, -0.07f, -0.17f, 0.29f, 0f, 0f, 0f, 0.085f, 0.085f, 0.10f)
 
             if (bot.holdingMelee) {
                 Matrix.setIdentityM(mSub2, 0)
@@ -1334,8 +1715,13 @@ private class StrikeZoneRenderer(
                 Matrix.translateM(mSub2, 0, mSub, 0, -0.08f, -0.16f, 0.36f)
                 Matrix.rotateM(mSub2, 0, 180f, 0f, 1f, 0f)
                 Matrix.scaleM(mSub2, 0, 0.92f, 0.92f, 0.92f)
+                val botWeapon = when (archetype) {
+                    1 -> WeaponId.SHOTGUN
+                    3 -> WeaponId.AK47
+                    else -> WeaponId.M4A1
+                }
                 val botSkin = if (bot.team == Team.RED) SkinId.RED_TIGER else SkinId.MATTE_BLACK
-                drawModelParts(mSub2, WeaponBlueprintFactory.weaponParts.getValue(WeaponId.M4A1), botSkin, GameEngine.WEAPON_MOUNTS.getValue(WeaponId.M4A1), 0f, 0f, 0f, 0f, true)
+                drawModelParts(mSub2, WeaponBlueprintFactory.weaponParts.getValue(botWeapon), botSkin, GameEngine.WEAPON_MOUNTS.getValue(botWeapon), 0f, 0f, 0f, 0f, true)
             }
 
             if (isCrystalDeath && crystalAmount > 0.05f) {
@@ -1355,6 +1741,7 @@ private class StrikeZoneRenderer(
 
             GLES30.glUniform4f(uLitCrystalFxLoc, 0f, 0f, 0f, 0f)
         }
+        GLES30.glUniform1f(uLitStudioLightLoc, 0f)
     }
 
     private fun drawBotsShadow() {
@@ -1392,13 +1779,13 @@ private class StrikeZoneRenderer(
                 Matrix.rotateM(mBody, 0, radToDeg(bodyRotX), 1f, 0f, 0f)
             }
 
-            // Shadow-caster simplified silhouette (legs, torso, helmet, arms, gun)
-            drawShadowShape(mBody, PrimitiveShape.CUBE, -0.13f, 0.45f, 0f, 0f, 0f, 0f, 0.18f, 0.86f, 0.20f)
-            drawShadowShape(mBody, PrimitiveShape.CUBE, 0.13f, 0.45f, 0f, 0f, 0f, 0f, 0.18f, 0.86f, 0.20f)
-            drawShadowShape(mBody, PrimitiveShape.CUBE, 0f, 1.24f, 0f, 0f, 0f, 0f, 0.51f, 0.56f, 0.32f)
-            drawShadowShape(mBody, PrimitiveShape.SPHERE, 0f, 1.66f, 0f, 0f, 0f, 0f, 0.33f, 0.32f, 0.35f)
+            // Shadow-caster simplified silhouette (legs, torso, head, gun)
+            drawShadowShape(mBody, PrimitiveShape.TAPERED_LIMB, -0.135f, 0.45f, 0f, 0f, 0f, 0f, 0.18f, 0.86f, 0.19f)
+            drawShadowShape(mBody, PrimitiveShape.TAPERED_LIMB, 0.135f, 0.45f, 0f, 0f, 0f, 0f, 0.18f, 0.86f, 0.19f)
+            drawShadowShape(mBody, PrimitiveShape.ARMOR_PLATE, 0f, 1.25f, 0f, 0f, 0f, 0f, 0.50f, 0.56f, 0.31f)
+            drawShadowShape(mBody, PrimitiveShape.TAC_HEAD, 0f, 1.66f, 0f, 0f, 0f, 0f, 0.28f, 0.29f, 0.30f)
             if (!bot.holdingMelee) {
-                drawShadowShape(mBody, PrimitiveShape.CUBE, 0.23f, 1.28f, 0.36f, 0f, 0f, 0f, 0.08f, 0.10f, 0.78f)
+                drawShadowShape(mBody, PrimitiveShape.CUBE, 0.19f, 1.28f, 0.36f, 0f, 0f, 0f, 0.08f, 0.10f, 0.78f)
             }
         }
     }
@@ -1916,6 +2303,7 @@ private class StrikeZoneRenderer(
         GLES30.glUniform1f(uLitWorldAoLoc, worldAo)
         GLES30.glUniform1f(uLitTimeLoc, elapsedClock)
         GLES30.glUniform4f(uLitCrystalFxLoc, 0f, 0f, 0f, 0f)
+        GLES30.glUniform1f(uLitStudioLightLoc, 0f)
         GLES30.glUniformMatrix4fv(uLitLightVpLoc, 1, false, lightViewProjMatrix, 0)
         GLES30.glUniform1f(uLitShadowStrengthLoc, shadowStrength)
         GLES30.glUniform1f(uLitShadowTexelLoc, 1f / max(1, shadowMapSize).toFloat())
@@ -2142,6 +2530,7 @@ private class StrikeZoneRenderer(
         }
 
         val allTags = (groupedBoxes.keys + groupedCyls.keys).toSet()
+        textures.ensureMapTexturesFor(allTags)
         val unitCube = PrimitiveLibrary.buildUnitCube()
         val unitWedge = PrimitiveLibrary.buildUnitWedge()
         val unitCyl = PrimitiveLibrary.buildUnitCylinder(16)
@@ -2517,6 +2906,7 @@ private class StrikeZoneRenderer(
             uniform float uTime;
             uniform float uIsWater;
             uniform vec4 uCrystalFx; // x=crystalAmount, y=crackAmount, z=innerLight, w=botBaseY
+            uniform float uStudioLight;
             out vec4 fragColor;
 
             vec3 crystalHash3(vec3 p) {
@@ -2739,9 +3129,31 @@ private class StrikeZoneRenderer(
                 vec3 directLight = uSunColor * ((ndl * 0.88 + wrapNdl * 0.12) * shadow);
                 vec3 indirectLight = hemi * groundAo;
 
-                vec3 color = diffTint * (indirectLight + directLight + muzzleLight)
+                vec3 studioDiff = vec3(0.0);
+                vec3 studioSpec = vec3(0.0);
+                if (uStudioLight > 0.001) {
+                    vec3 upRef = abs(viewDir.y) > 0.98 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
+                    vec3 camRight = normalize(cross(upRef, viewDir));
+                    vec3 camUp = cross(viewDir, camRight);
+                    vec3 keyDir = normalize(viewDir * 0.68 + camRight * 0.52 + camUp * 0.52);
+                    vec3 fillDir = normalize(viewDir * 0.60 - camRight * 0.74 + camUp * 0.28);
+                    float keyNdl = max(dot(n, keyDir) * 0.80 + 0.20, 0.0);
+                    float fillNdl = max(dot(n, fillDir) * 0.75 + 0.25, 0.0);
+                    vec3 keyCol = vec3(1.18, 1.12, 1.04);
+                    vec3 fillCol = vec3(0.38, 0.50, 0.68);
+                    studioDiff = (keyCol * keyNdl * 0.88 + fillCol * fillNdl * 0.48) * uStudioLight;
+
+                    vec3 keyHalf = normalize(keyDir + viewDir);
+                    float keySpec = pow(max(dot(n, keyHalf), 0.0), mix(120.0, 16.0, roughness)) * specNorm * 0.65;
+                    float rim = pow(1.0 - ndv, 2.4) * smoothstep(-0.25, 0.75, n.y * 0.5 + 0.5);
+                    vec3 rimCol = vec3(0.58, 0.80, 1.05) * (rim * 0.65);
+                    studioSpec = (keyCol * keySpec * fresnel + rimCol) * uStudioLight;
+                }
+
+                vec3 color = diffTint * (indirectLight + directLight + muzzleLight + studioDiff)
                            + uSunColor * specPower * fresnel * shadow
                            + envCol * fresnel * envMask
+                           + studioSpec
                            + uEmissive
                            + crystalEmissive;
 
@@ -2825,6 +3237,7 @@ private class StrikeZoneRenderer(
         uLitTimeLoc = GLES30.glGetUniformLocation(litProgram, "uTime")
         uLitIsWaterLoc = GLES30.glGetUniformLocation(litProgram, "uIsWater")
         uLitCrystalFxLoc = GLES30.glGetUniformLocation(litProgram, "uCrystalFx")
+        uLitStudioLightLoc = GLES30.glGetUniformLocation(litProgram, "uStudioLight")
         GLES30.glUseProgram(litProgram)
         GLES30.glUniform1i(uLitTexLoc, 0)
         GLES30.glUniform1i(uLitShadowMapLoc, 1)
