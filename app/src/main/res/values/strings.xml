@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">StrikeZone Ops</string>
+    <string name="brand_title">STRIKEZONE OPS</string>
+    <string name="brand_subtitle">3D TACTICAL FIRST-PERSON SHOOTER</string>
+    <string name="action_settings">Settings</string>
+    <string name="action_sound">Audio</string>
+    <string name="action_deploy">Deploy</string>
+    <string name="action_back_lobby">Back to Lobby</string>
+    <string name="action_done">Done</string>
+</resources>
