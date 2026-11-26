@@ -207,7 +207,18 @@ data class ColliderBox(
     val isRamp: Boolean = false,
     val rampAxis: Char = 'x',
     val rampSlope: Int = 1,
-    val hollowUnder: Boolean = false
+    val hollowUnder: Boolean = false,
+    val isCylinder: Boolean = false,
+    val cx: Float = 0f,
+    val cz: Float = 0f,
+    val radius: Float = 0f,
+    val rotY: Float = 0f,
+    val halfW: Float = 0f,
+    val halfD: Float = 0f,
+    val cosY: Float = 1f,
+    val sinY: Float = 0f,
+    val blocksMovement: Boolean = true,
+    val blocksBullets: Boolean = true
 )
 
 data class GameSettings(

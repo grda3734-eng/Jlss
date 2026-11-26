@@ -103,6 +103,7 @@ class GameEngine(context: Context) {
         private const val PREFS_NAME = "strikezone_prefs"
         private const val SETTINGS_STORAGE_KEY = "strikezone_settings_v1"
         private const val HUD_LAYOUT_STORAGE_KEY = "strikezone_hud_layout_v1"
+        private const val LOADOUT_STORAGE_KEY = "strikezone_loadout_v1"
 
         val WEAPON_MOUNTS: Map<WeaponId, WeaponMountSpec> = mapOf(
             WeaponId.M4A1 to WeaponMountSpec(
@@ -291,6 +292,7 @@ class GameEngine(context: Context) {
     // Core match & loadout state
     var gamePhase: GamePhase = GamePhase.LOBBY
         private set
+    private var savedLoadoutWeapons: Pair<WeaponId, WeaponId> = WeaponId.M4A1 to WeaponId.AWP
     var loadoutWeapons: Pair<WeaponId, WeaponId> = WeaponId.M4A1 to WeaponId.AWP
         private set
     var activeLobbySlot: Int = 0
@@ -461,6 +463,7 @@ class GameEngine(context: Context) {
             val cfg = GameConstants.WEAPONS.getValue(id)
             ammoState[id] = WeaponAmmoState(cfg.magSize, cfg.reserveAmmo)
         }
+        loadSavedLoadoutState()
         botManager.setDifficulty(_settings.value.botDifficulty)
         loadMapInternal(selectedMap)
         publishLobbyUi()
@@ -473,6 +476,7 @@ class GameEngine(context: Context) {
         activeLobbySlot = if (slot == 1) 1 else 0
         lobbyShowcaseMode = "gun"
         selectedWeapon = if (activeLobbySlot == 0) loadoutWeapons.first else loadoutWeapons.second
+        saveLoadoutState()
         publishLobbyUi()
     }
 
@@ -493,12 +497,14 @@ class GameEngine(context: Context) {
                 currentFirst to weaponId
             }
         }
+        savedLoadoutWeapons = loadoutWeapons
         selectedWeapon = weaponId
         lobbyShowcaseMode = "gun"
-        activeWeapon = loadoutWeapons.first
+        activeWeapon = if (activeLobbySlot == 0) loadoutWeapons.first else loadoutWeapons.second
         if (gamePhase != GamePhase.LOBBY) {
             switchToSlotInternal(targetSlot, immediate = true)
         }
+        saveLoadoutState()
         publishLobbyUi()
         emitHud()
     }
@@ -509,12 +515,14 @@ class GameEngine(context: Context) {
         if (gamePhase != GamePhase.LOBBY && activeSlot == 2) {
             switchToSlotInternal(2, immediate = true)
         }
+        saveLoadoutState()
         publishLobbyUi()
         emitHud()
     }
 
     fun setSkin(skinId: SkinId) = synchronized(stateLock) {
         selectedSkin = skinId
+        saveLoadoutState()
         publishLobbyUi()
     }
 
@@ -523,12 +531,14 @@ class GameEngine(context: Context) {
             selectedMap = mapId
             loadMapInternal(mapId)
         }
+        saveLoadoutState()
         publishLobbyUi()
         emitHud()
     }
 
     fun setMode(mode: GameMode) = synchronized(stateLock) {
         selectedMode = mode
+        saveLoadoutState()
         publishLobbyUi()
         emitHud()
     }
@@ -546,10 +556,11 @@ class GameEngine(context: Context) {
         lobbyDragYaw += dx * 0.0085f
     }
 
-    fun toggleMute(): Boolean {
+    fun toggleMute(): Boolean = synchronized(stateLock) {
         val nowMuted = sound.toggleMute()
         _muted.value = nowMuted
-        return nowMuted
+        saveLoadoutState()
+        nowMuted
     }
 
     fun toggleScoreboard(visible: Boolean? = null) {
@@ -598,6 +609,7 @@ class GameEngine(context: Context) {
         fireJustPressed = false
         fireJustReleased = false
         sniperAimPendingFire = false
+        loadoutWeapons = savedLoadoutWeapons
         activeWeapon = loadoutWeapons.first
 
         if (selectedMode == GameMode.KNIVES) {
@@ -659,6 +671,9 @@ class GameEngine(context: Context) {
         healTimer = 0f
         isAds = false
         autoAdsHoldTimer = 0f
+        loadoutWeapons = savedLoadoutWeapons
+        selectedWeapon = if (activeLobbySlot == 0) loadoutWeapons.first else loadoutWeapons.second
+        activeWeapon = loadoutWeapons.first
         cameraFov = 72f
         viewModelState = viewModelState.copy(visible = false)
         publishLobbyUi()
@@ -935,7 +950,10 @@ class GameEngine(context: Context) {
             botManager.update(
                 dt = dt,
                 map = map,
+                playerBasePos = playerPos,
                 playerEyePos = tmpTarget,
+                playerEyeHeight = currentEyeHeight,
+                playerYaw = yaw,
                 playerVelocity = playerVelocity,
                 playerAlive = playerAlive,
                 playerTeam = playerTeam,
@@ -944,8 +962,8 @@ class GameEngine(context: Context) {
                 supplyDrops = supplyDrops,
                 vfx = vfx,
                 sound = sound,
-                onDamagePlayer = { dmg, attacker -> applyPlayerDamage(dmg, attacker) },
-                onBotKilledBot = { killer, victim -> handleBotKilledBot(killer, victim) }
+                onDamagePlayer = { dmg, attacker, headshot -> applyPlayerDamage(dmg, attacker, headshot) },
+                onBotKilledBot = { killer, victim, headshot -> handleBotKilledBot(killer, victim, headshot) }
             )
         }
 
@@ -2342,24 +2360,16 @@ class GameEngine(context: Context) {
         val isTeamMode = selectedMode == GameMode.TDM || selectedMode == GameMode.KNIVES
         val playerTeam = if (isTeamMode) Team.BLUE else Team.FFA
 
-        // Nearest map surface within reach
-        var mapDist = cfg.reach
-        var hitMap = false
-        val colliders = map.colliders
-        for (i in colliders.indices) {
-            val c = colliders[i]
-            val d = Math3D.raycastAABB(
-                cameraPos.x, cameraPos.y, cameraPos.z,
-                tmpRayDir.x, tmpRayDir.y, tmpRayDir.z,
-                0.05f, mapDist,
-                c.minX, c.maxX, c.minY, c.maxY, c.minZ, c.maxZ,
-                tmpMapNormal
-            )
-            if (d in 0.05f..mapDist) {
-                mapDist = d
-                hitMap = true
-            }
-        }
+        // Nearest map surface within reach (using exact barrel cylinders, vehicle OBBs, and bullet flags)
+        val rawMapDist = Math3D.raycastWorld(
+            cameraPos.x, cameraPos.y, cameraPos.z,
+            tmpRayDir.x, tmpRayDir.y, tmpRayDir.z,
+            0.05f, cfg.reach,
+            map.colliders,
+            tmpMapNormal
+        )
+        val hitMap = rawMapDist in 0.05f..cfg.reach
+        val mapDist = if (hitMap) rawMapDist else cfg.reach
 
         val botHit = botManager.raycastBots(
             cameraPos.x, cameraPos.y, cameraPos.z,
@@ -2374,7 +2384,7 @@ class GameEngine(context: Context) {
             val baseDmg = if (meleeAttackHeavy) cfg.heavyDamage else cfg.damage
             val dmg = (baseDmg * (if (headshot) cfg.headshotMultiplier else 1f)).roundToInt().toFloat()
             vfx.spawnImpact(botHit.point, botHit.normal, isBodyHit = true)
-            val killed = botManager.damageBot(bot, dmg, playerPos, BotDeathStyle.NORMAL)
+            val killed = botManager.damageBot(bot, dmg, playerPos, BotDeathStyle.NORMAL, attackerId = "player")
             sound.playMeleeHit(selectedMelee, if (headshot) "head" else "flesh")
             sound.playHitmarker(headshot, killed)
             emitHitmarker(headshot, killed)
@@ -2461,23 +2471,15 @@ class GameEngine(context: Context) {
             Math3D.rotateYXZ(sx, sy, -1f, cameraPitch, cameraYaw, cameraRoll, tmpRayDir)
             tmpRayDir.normalize()
 
-            var mapDist = cfg.range
-            var hitMap = false
-            val colliders = map.colliders
-            for (i in colliders.indices) {
-                val c = colliders[i]
-                val d = Math3D.raycastAABB(
-                    cameraPos.x, cameraPos.y, cameraPos.z,
-                    tmpRayDir.x, tmpRayDir.y, tmpRayDir.z,
-                    0.1f, mapDist,
-                    c.minX, c.maxX, c.minY, c.maxY, c.minZ, c.maxZ,
-                    tmpMapNormal
-                )
-                if (d in 0.1f..mapDist) {
-                    mapDist = d
-                    hitMap = true
-                }
-            }
+            val rawMapDist = Math3D.raycastWorld(
+                cameraPos.x, cameraPos.y, cameraPos.z,
+                tmpRayDir.x, tmpRayDir.y, tmpRayDir.z,
+                0.1f, cfg.range,
+                map.colliders,
+                tmpMapNormal
+            )
+            val hitMap = rawMapDist in 0.1f..cfg.range
+            val mapDist = if (hitMap) rawMapDist else cfg.range
 
             val botHit = botManager.raycastBots(
                 cameraPos.x, cameraPos.y, cameraPos.z,
@@ -2524,7 +2526,8 @@ class GameEngine(context: Context) {
                     bot,
                     info.first.toFloat(),
                     playerPos,
-                    if (isMythic) BotDeathStyle.DIAMOND else BotDeathStyle.NORMAL
+                    if (isMythic) BotDeathStyle.DIAMOND else BotDeathStyle.NORMAL,
+                    attackerId = "player"
                 )
                 if (info.second) anyHeadshot = true
                 if (killed) {
@@ -2608,10 +2611,10 @@ class GameEngine(context: Context) {
         }
     }
 
-    private fun applyPlayerDamage(amount: Float, attacker: BotAgent) {
+    private fun applyPlayerDamage(amount: Float, attacker: BotAgent, headshot: Boolean = false) {
         if (!playerAlive || gamePhase != GamePhase.PLAYING) return
         playerHealth = max(0f, playerHealth - amount)
-        cameraShake = 0.022f
+        cameraShake = if (headshot) 0.032f else 0.022f
         sound.playHurt()
         _damageFlashCount.value = _damageFlashCount.value + 1
 
@@ -2649,13 +2652,13 @@ class GameEngine(context: Context) {
                 playerName,
                 if (isTeamMode) Team.BLUE else Team.FFA,
                 attackerWeaponName,
-                false
+                headshot
             )
             checkScoreVictory()
         }
     }
 
-    private fun handleBotKilledBot(killer: BotAgent, victim: BotAgent) {
+    private fun handleBotKilledBot(killer: BotAgent, victim: BotAgent, headshot: Boolean = false) {
         val isTeamMode = selectedMode == GameMode.TDM || selectedMode == GameMode.KNIVES
         if (isTeamMode) {
             if (killer.team == Team.BLUE) blueScore++
@@ -2668,7 +2671,7 @@ class GameEngine(context: Context) {
         } else {
             GameConstants.WEAPONS.getValue(killer.weapon).name
         }
-        pushKillFeed(killer.name, killer.team, victim.name, victim.team, weaponName, false)
+        pushKillFeed(killer.name, killer.team, victim.name, victim.team, weaponName, headshot)
         checkScoreVictory()
     }
 
@@ -2885,7 +2888,7 @@ class GameEngine(context: Context) {
                 .put("sensitivity", s.sensitivity.toDouble())
                 .put("botDifficulty", s.botDifficulty.id)
                 .put("autoAdsOnFire", s.autoAdsOnFire)
-            prefs.edit().putString(SETTINGS_STORAGE_KEY, obj.toString()).apply()
+            prefs.edit().putString(SETTINGS_STORAGE_KEY, obj.toString()).commit()
         } catch (_: Throwable) {
         }
     }
@@ -2921,7 +2924,59 @@ class GameEngine(context: Context) {
                         .put("scale", p.scale.toDouble())
                 )
             }
-            prefs.edit().putString(HUD_LAYOUT_STORAGE_KEY, root.toString()).apply()
+            prefs.edit().putString(HUD_LAYOUT_STORAGE_KEY, root.toString()).commit()
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun loadSavedLoadoutState() {
+        val raw = prefs.getString(LOADOUT_STORAGE_KEY, null) ?: return
+        try {
+            val obj = JSONObject(raw)
+            val s0Id = obj.optString("slot0Weapon", WeaponId.M4A1.id)
+            val s1Id = obj.optString("slot1Weapon", WeaponId.AWP.id)
+            var slot0 = WeaponId.entries.firstOrNull { it.id == s0Id } ?: WeaponId.M4A1
+            var slot1 = WeaponId.entries.firstOrNull { it.id == s1Id } ?: WeaponId.AWP
+            if (slot0 == slot1) {
+                slot1 = if (slot0 == WeaponId.AWP) WeaponId.M4A1 else WeaponId.AWP
+            }
+            savedLoadoutWeapons = slot0 to slot1
+            loadoutWeapons = savedLoadoutWeapons
+            activeLobbySlot = if (obj.optInt("activeLobbySlot", 0) == 1) 1 else 0
+            val selWepId = obj.optString("selectedWeapon", "")
+            selectedWeapon = WeaponId.entries.firstOrNull { it.id == selWepId }
+                ?: if (activeLobbySlot == 0) loadoutWeapons.first else loadoutWeapons.second
+            val meleeId = obj.optString("selectedMelee", MeleeId.KNIFE.id)
+            selectedMelee = MeleeId.entries.firstOrNull { it.id == meleeId } ?: MeleeId.KNIFE
+            lobbyShowcaseMode = if (obj.optString("lobbyShowcaseMode", "gun") == "melee") "melee" else "gun"
+            val skinId = obj.optString("selectedSkin", SkinId.MATTE_BLACK.id)
+            selectedSkin = SkinId.entries.firstOrNull { it.id == skinId } ?: SkinId.MATTE_BLACK
+            val mapId = obj.optString("selectedMap", MapId.NUKETOWN.id)
+            selectedMap = MapId.entries.firstOrNull { it.id == mapId } ?: MapId.NUKETOWN
+            val modeId = obj.optString("selectedMode", GameMode.TDM.id)
+            selectedMode = GameMode.entries.firstOrNull { it.id == modeId } ?: GameMode.TDM
+            val isMuted = obj.optBoolean("muted", false)
+            _muted.value = isMuted
+            sound.setMuted(isMuted)
+            activeWeapon = if (activeLobbySlot == 0) loadoutWeapons.first else loadoutWeapons.second
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun saveLoadoutState() {
+        try {
+            val obj = JSONObject()
+                .put("slot0Weapon", savedLoadoutWeapons.first.id)
+                .put("slot1Weapon", savedLoadoutWeapons.second.id)
+                .put("activeLobbySlot", activeLobbySlot)
+                .put("selectedWeapon", selectedWeapon.id)
+                .put("selectedMelee", selectedMelee.id)
+                .put("lobbyShowcaseMode", lobbyShowcaseMode)
+                .put("selectedSkin", selectedSkin.id)
+                .put("selectedMap", selectedMap.id)
+                .put("selectedMode", selectedMode.id)
+                .put("muted", _muted.value)
+            prefs.edit().putString(LOADOUT_STORAGE_KEY, obj.toString()).commit()
         } catch (_: Throwable) {
         }
     }

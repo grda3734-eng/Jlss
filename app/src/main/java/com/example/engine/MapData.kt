@@ -292,8 +292,31 @@ object MapBuilder {
                     val px = spanStart + (i.toFloat() / (posts - 1)) * len
                     addBox(0.08f, height, 0.08f, px, yBottom, fixedCoord, mat, false)
                 }
+                // Movement blocker keeps players on balconies without blocking bullets through gaps
                 colliders.add(
-                    ColliderBox(spanStart, spanEnd, yBottom, yBottom + height, fixedCoord - 0.08f, fixedCoord + 0.08f)
+                    ColliderBox(
+                        minX = spanStart, maxX = spanEnd,
+                        minY = yBottom, maxY = yBottom + height,
+                        minZ = fixedCoord - 0.08f, maxZ = fixedCoord + 0.08f,
+                        blocksMovement = true, blocksBullets = false
+                    )
+                )
+                // Actual solid rails block bullets accurately
+                colliders.add(
+                    ColliderBox(
+                        minX = spanStart, maxX = spanEnd,
+                        minY = yBottom + height - 0.09f, maxY = yBottom + height,
+                        minZ = fixedCoord - 0.05f, maxZ = fixedCoord + 0.05f,
+                        blocksMovement = false, blocksBullets = true
+                    )
+                )
+                colliders.add(
+                    ColliderBox(
+                        minX = spanStart, maxX = spanEnd,
+                        minY = yBottom + height * 0.48f, maxY = yBottom + height * 0.48f + 0.06f,
+                        minZ = fixedCoord - 0.03f, maxZ = fixedCoord + 0.03f,
+                        blocksMovement = false, blocksBullets = true
+                    )
                 )
             } else {
                 addBox(0.1f, 0.09f, len, fixedCoord, yBottom + height - 0.09f, mid, mat, false)
@@ -303,9 +326,110 @@ object MapBuilder {
                     addBox(0.08f, height, 0.08f, fixedCoord, yBottom, pz, mat, false)
                 }
                 colliders.add(
-                    ColliderBox(fixedCoord - 0.08f, fixedCoord + 0.08f, yBottom, yBottom + height, spanStart, spanEnd)
+                    ColliderBox(
+                        minX = fixedCoord - 0.08f, maxX = fixedCoord + 0.08f,
+                        minY = yBottom, maxY = yBottom + height,
+                        minZ = spanStart, maxZ = spanEnd,
+                        blocksMovement = true, blocksBullets = false
+                    )
+                )
+                colliders.add(
+                    ColliderBox(
+                        minX = fixedCoord - 0.05f, maxX = fixedCoord + 0.05f,
+                        minY = yBottom + height - 0.09f, maxY = yBottom + height,
+                        minZ = spanStart, maxZ = spanEnd,
+                        blocksMovement = false, blocksBullets = true
+                    )
+                )
+                colliders.add(
+                    ColliderBox(
+                        minX = fixedCoord - 0.03f, maxX = fixedCoord + 0.03f,
+                        minY = yBottom + height * 0.48f, maxY = yBottom + height * 0.48f + 0.06f,
+                        minZ = spanStart, maxZ = spanEnd,
+                        blocksMovement = false, blocksBullets = true
+                    )
                 )
             }
+        }
+
+        fun addCylinderCollider(
+            cx: Float,
+            cz: Float,
+            radius: Float,
+            minY: Float,
+            maxY: Float,
+            blocksMovement: Boolean = true,
+            blocksBullets: Boolean = true
+        ) {
+            colliders.add(
+                ColliderBox(
+                    minX = cx - radius,
+                    maxX = cx + radius,
+                    minY = minY,
+                    maxY = maxY,
+                    minZ = cz - radius,
+                    maxZ = cz + radius,
+                    isCylinder = true,
+                    cx = cx,
+                    cz = cz,
+                    radius = radius,
+                    blocksMovement = blocksMovement,
+                    blocksBullets = blocksBullets
+                )
+            )
+        }
+
+        fun addObbCollider(
+            cx: Float,
+            cz: Float,
+            rotY: Float,
+            halfX: Float,
+            halfZ: Float,
+            minY: Float,
+            maxY: Float,
+            blocksMovement: Boolean = true,
+            blocksBullets: Boolean = true
+        ) {
+            val cosY = cos(rotY)
+            val sinY = sin(rotY)
+            val cAbs = kotlin.math.abs(cosY)
+            val sAbs = kotlin.math.abs(sinY)
+            val ex = halfX * cAbs + halfZ * sAbs
+            val ez = halfX * sAbs + halfZ * cAbs
+            colliders.add(
+                ColliderBox(
+                    minX = cx - ex,
+                    maxX = cx + ex,
+                    minY = minY,
+                    maxY = maxY,
+                    minZ = cz - ez,
+                    maxZ = cz + ez,
+                    rotY = rotY,
+                    cx = cx,
+                    cz = cz,
+                    halfW = halfX,
+                    halfD = halfZ,
+                    cosY = cosY,
+                    sinY = sinY,
+                    blocksMovement = blocksMovement,
+                    blocksBullets = blocksBullets
+                )
+            )
+        }
+
+        private fun addVehicleLocalCollider(
+            x: Float, z: Float, rotY: Float,
+            lx: Float, lz: Float,
+            halfW: Float, halfD: Float,
+            minY: Float, maxY: Float,
+            blocksMovement: Boolean = true,
+            blocksBullets: Boolean = true
+        ) {
+            val cosY = cos(rotY)
+            val sinY = sin(rotY)
+            val wx = x + lx * cosY + lz * sinY
+            val wz = z - lx * sinY + lz * cosY
+            addObbCollider(wx, wz, rotY, halfW, halfD, minY, maxY, blocksMovement, blocksBullets)
         }
 
         fun addDetailedBarrel(bx: Float, by: Float, bz: Float, mat: MatTag, collide: Boolean = true) {
@@ -315,7 +439,7 @@ object MapBuilder {
             cylinders.add(VisualCylinder(0.43f, 0.045f, bx, by + 1.12f, bz, MatTag.STEEL))
             cylinders.add(VisualCylinder(0.06f, 0.04f, bx + 0.2f, by + 1.15f, bz + 0.14f, MatTag.CHROME))
             if (collide) {
-                colliders.add(ColliderBox(bx - 0.45f, bx + 0.45f, by, by + 1.16f, bz - 0.45f, bz + 0.45f))
+                addCylinderCollider(bx, bz, 0.435f, by, by + 1.15f)
             }
         }
 
@@ -329,7 +453,7 @@ object MapBuilder {
                 addRotatedBox(w + 0.04f, 0.09f, d + 0.04f, cx, cy + h - 0.045f, cz, MatTag.WOOD, rotY = rotY)
                 addRotatedBox(w + 0.04f, 0.09f, d + 0.04f, cx, cy + 0.045f, cz, MatTag.WOOD, rotY = rotY)
                 if (collide) {
-                    addRotatedColliderFromLocal(cx, cz, rotY, w * 0.5f, d * 0.5f, cy, cy + h)
+                    addObbCollider(cx, cz, rotY, w * 0.5f, d * 0.5f, cy, cy + h)
                 }
             }
         }
@@ -405,11 +529,7 @@ object MapBuilder {
             cx: Float, cz: Float, rotY: Float,
             halfX: Float, halfZ: Float, minY: Float, maxY: Float
         ) {
-            val c = kotlin.math.abs(cos(rotY))
-            val s = kotlin.math.abs(sin(rotY))
-            val ex = halfX * c + halfZ * s
-            val ez = halfX * s + halfZ * c
-            colliders.add(ColliderBox(cx - ex, cx + ex, minY, maxY, cz - ez, cz + ez))
+            addObbCollider(cx, cz, rotY, halfX, halfZ, minY, maxY)
         }
 
         // Helper to transform local (lx, ly, lz) by rotY around (x, z)
@@ -477,7 +597,9 @@ object MapBuilder {
                     emitVehicleWheel(x, z, rotY, wx, wz, 0.46f, 0.36f)
                 }
             }
-            addRotatedColliderFromLocal(x, z, rotY, 1.35f, 5.2f, 0f, 2.75f)
+            // Multi-tier OBB colliders matching real bus passenger cabin & sloped hood
+            addVehicleLocalCollider(x, z, rotY, 0f, 0.05f, 1.28f, 4.35f, 0f, 2.66f)
+            addVehicleLocalCollider(x, z, rotY, 0f, 4.92f, 1.12f, 0.72f, 0f, 1.54f)
         }
 
         fun addMilitaryTruck(x: Float, z: Float, rotY: Float, colorMat: MatTag = MatTag.MILITARY_GREEN) {
@@ -508,7 +630,10 @@ object MapBuilder {
                     emitVehicleWheel(x, z, rotY, wx, wz, 0.48f, 0.38f)
                 }
             }
-            addRotatedColliderFromLocal(x, z, rotY, 1.3f, 3.35f, 0f, 2.45f)
+            // Multi-tier OBB colliders: cargo bed+canopy, cab, hood
+            addVehicleLocalCollider(x, z, rotY, 0f, -1.25f, 1.24f, 2.04f, 0f, 2.44f)
+            addVehicleLocalCollider(x, z, rotY, 0f, 1.65f, 1.18f, 0.88f, 0f, 2.12f)
+            addVehicleLocalCollider(x, z, rotY, 0f, 2.94f, 1.12f, 0.48f, 0f, 1.58f)
         }
 
         fun addSedan(x: Float, z: Float, rotY: Float, mat: MatTag) {
@@ -541,7 +666,9 @@ object MapBuilder {
                     emitVehicleWheel(x, z, rotY, wx, wz, 0.34f, 0.24f)
                 }
             }
-            addRotatedColliderFromLocal(x, z, rotY, 1.02f, 2.25f, 0f, 1.56f)
+            // Multi-tier OBB colliders: sculpted lower chassis + greenhouse cabin
+            addVehicleLocalCollider(x, z, rotY, 0f, 0f, 0.96f, 2.22f, 0f, 0.88f)
+            addVehicleLocalCollider(x, z, rotY, 0f, -0.18f, 0.80f, 1.05f, 0.88f, 1.48f)
         }
 
         fun addForklift(x: Float, z: Float, rotY: Float) {
@@ -567,7 +694,10 @@ object MapBuilder {
                     emitVehicleWheel(x, z, rotY, wx, wz, 0.32f, 0.24f)
                 }
             }
-            addRotatedColliderFromLocal(x, z, rotY, 0.8f, 1.45f, 0f, 2.25f)
+            // Multi-tier OBB colliders: chassis/roll-cage, front mast, carried crate
+            addVehicleLocalCollider(x, z, rotY, 0f, -0.10f, 0.69f, 1.04f, 0f, 2.22f)
+            addVehicleLocalCollider(x, z, rotY, 0f, 1.15f, 0.50f, 0.14f, 0f, 2.45f)
+            addVehicleLocalCollider(x, z, rotY, 0f, 1.72f, 0.48f, 0.48f, 0f, 1.02f)
         }
 
         fun addHumvee(x: Float, z: Float, rotY: Float, desertTan: Boolean) {
@@ -596,7 +726,9 @@ object MapBuilder {
                     emitVehicleWheel(x, z, rotY, wx, wz, 0.45f, 0.36f)
                 }
             }
-            addRotatedColliderFromLocal(x, z, rotY, 1.2f, 2.38f, 0f, 2.02f)
+            // Multi-tier OBB colliders: armored hull + cabin roof/turret ring
+            addVehicleLocalCollider(x, z, rotY, 0f, 0f, 1.14f, 2.36f, 0f, 1.16f)
+            addVehicleLocalCollider(x, z, rotY, 0f, -0.45f, 1.02f, 1.48f, 1.16f, 1.98f)
         }
     }
 
@@ -625,11 +757,11 @@ object MapBuilder {
 
         b.createPerimeterWalls(wb, 6.2f, MatTag.BRICK)
 
-        // Detailed Center Street Vehicles
-        b.addSchoolBus(-2.6f, -2.0f, 0.24f)
-        b.addMilitaryTruck(3.8f, 3.0f, -0.32f)
-        b.addSedan(-9.2f, 12.2f, 0.42f, MatTag.CAR_TEAL)
-        b.addSedan(9.6f, -12.0f, -0.45f, MatTag.CAR_RED)
+        // Detailed Center Street Vehicles (widened central corridor + rotated OBB precision)
+        b.addSchoolBus(-3.35f, -2.25f, 0.22f)
+        b.addMilitaryTruck(4.45f, 3.35f, -0.28f)
+        b.addSedan(-9.5f, 12.5f, 0.42f, MatTag.CAR_TEAL)
+        b.addSedan(9.6f, -12.4f, -0.45f, MatTag.CAR_RED)
 
         // Welcome Sign + Concrete Base
         b.addBox(4.0f, 0.35f, 0.85f, 0f, 0f, -17.5f, MatTag.CURB)
@@ -820,8 +952,8 @@ object MapBuilder {
                 Vec3(-13f, 0f, -15f), Vec3(13f, 0f, 15f)
             ),
             coverPoints = listOf(
-                Vec3(-11.5f, 0f, -6.5f), Vec3(11.5f, 0f, 6.5f), Vec3(-6f, 0f, 6f), Vec3(6f, 0f, -6f),
-                Vec3(-20f, 0f, -2.5f), Vec3(20f, 0f, 2.5f), Vec3(-15.5f, 3.48f, 3.2f), Vec3(15.5f, 3.48f, -3.2f)
+                Vec3(-11.5f, 0f, -6.95f), Vec3(11.5f, 0f, 6.95f), Vec3(-6.2f, 0f, 5.8f), Vec3(6.2f, 0f, -5.8f),
+                Vec3(-21.6f, 0f, -4.5f), Vec3(21.6f, 0f, 4.5f), Vec3(-15.5f, 3.48f, 3.2f), Vec3(15.5f, 3.48f, -3.2f)
             ),
             worldBounds = wb
         )
@@ -899,7 +1031,7 @@ object MapBuilder {
         b.addWallWithOpenings('x', -14f, -34f, -22f, 0f, 3.3f, 0.4f, listOf(Builder.OpeningSpec(-29.5f, -26.5f, 0.95f, 2.35f)), MatTag.CONCRETE_WALL, trimMat = MatTag.STEEL, addGlassInWindows = true)
         b.addBox(12.4f, 0.24f, 10.4f, -28f, 3.3f, -9f, MatTag.TREADPLATE)
         b.addAcUnit(-31f, 3.54f, -11f)
-        b.addDetailedCrate(-28f, 0f, -9f, 1.8f, 0.95f, 1.1f)
+        b.addDetailedCrate(-25.8f, 0f, -6.8f, 1.4f, 0.95f, 1.1f)
         b.addRamp(5.0f, 3.54f, 2.8f, -19.5f, 0f, -9f, 'x', -1, MatTag.TREADPLATE, MatTag.HAZARD)
         b.addRailing('x', -4.0f, -33.6f, -22.4f, 3.54f, 0.92f, MatTag.HAZARD)
 
@@ -911,7 +1043,7 @@ object MapBuilder {
         b.addWallWithOpenings('x', 14f, 22f, 34f, 0f, 3.3f, 0.4f, listOf(Builder.OpeningSpec(26.5f, 29.5f, 0.95f, 2.35f)), MatTag.CONCRETE_WALL, trimMat = MatTag.STEEL, addGlassInWindows = true)
         b.addBox(12.4f, 0.24f, 10.4f, 28f, 3.3f, 9f, MatTag.TREADPLATE)
         b.addAcUnit(31f, 3.54f, 11f)
-        b.addDetailedCrate(28f, 0f, 9f, 1.8f, 0.95f, 1.1f)
+        b.addDetailedCrate(25.8f, 0f, 6.8f, 1.4f, 0.95f, 1.1f)
         b.addRamp(5.0f, 3.54f, 2.8f, 19.5f, 0f, 9f, 'x', 1, MatTag.TREADPLATE, MatTag.HAZARD)
         b.addRailing('x', 4.0f, 22.4f, 33.6f, 3.54f, 0.92f, MatTag.HAZARD)
 
@@ -938,8 +1070,8 @@ object MapBuilder {
             cylinders = b.cylinders,
             colliders = b.colliders,
             blueSpawns = listOf(Vec3(-36f, 0f, 16f), Vec3(-36f, 0f, 0f), Vec3(-35f, 0f, -19f), Vec3(-30f, 0f, 19f)),
-            redSpawns = listOf(Vec3(36f, 0f, -16f), Vec3(36f, 0f, 0f), Vec3(35f, 0f, 19f), Vec3(30f, 0f, -19f)),
-            ffaSpawns = listOf(Vec3(-35f, 0f, -19f), Vec3(35f, 0f, 19f), Vec3(-35f, 0f, 19f), Vec3(35f, 0f, -19f), Vec3(0f, 0f, -21f), Vec3(0f, 0f, 21f)),
+            redSpawns = listOf(Vec3(36f, 0f, -14f), Vec3(36f, 0f, 0f), Vec3(35f, 0f, 19f), Vec3(34.5f, 0f, -10.5f)),
+            ffaSpawns = listOf(Vec3(-35f, 0f, -19f), Vec3(35f, 0f, 19f), Vec3(-35f, 0f, 19f), Vec3(35f, 0f, -14f), Vec3(0f, 0f, -21f), Vec3(0f, 0f, 21f)),
             waypoints = listOf(
                 Vec3(0f, 3.06f, 0f), Vec3(-14.5f, 0f, 4.5f), Vec3(14.5f, 0f, -4.5f), Vec3(0f, 0f, -14.5f),
                 Vec3(0f, 0f, 14.5f), Vec3(-28f, 0f, -9f), Vec3(-28f, 3.54f, -9f), Vec3(28f, 0f, 9f),
@@ -947,7 +1079,7 @@ object MapBuilder {
             ),
             coverPoints = listOf(
                 Vec3(-14.5f, 0f, 4.5f), Vec3(14.5f, 0f, -4.5f), Vec3(-28f, 0f, -9f), Vec3(28f, 0f, 9f),
-                Vec3(-12f, 0f, 16f), Vec3(12f, 0f, -16f), Vec3(-1.8f, 3.06f, -3.0f), Vec3(1.8f, 3.06f, 3.0f)
+                Vec3(-12f, 0f, 14.3f), Vec3(12f, 0f, -14.3f), Vec3(-1.8f, 3.06f, -3.0f), Vec3(1.8f, 3.06f, 3.0f)
             ),
             worldBounds = wb
         )
@@ -1041,8 +1173,8 @@ object MapBuilder {
                 Vec3(-15f, 0f, 8f), Vec3(15f, 0f, -8f), Vec3(-14f, 0f, -14f), Vec3(14f, 0f, 14f)
             ),
             coverPoints = listOf(
-                Vec3(-4.5f, 0f, -5f), Vec3(4.5f, 0f, 5f), Vec3(-18f, 0f, 12f), Vec3(18f, 0f, -12f),
-                Vec3(-14f, 0f, -18f), Vec3(14f, 0f, 18f), Vec3(-7f, 3.24f, 0f), Vec3(7f, 3.24f, 0f)
+                Vec3(-4.5f, 0f, -5f), Vec3(4.5f, 0f, 5f), Vec3(-19.5f, 0f, 11.2f), Vec3(19.5f, 0f, -11.2f),
+                Vec3(-14f, 0f, -18.3f), Vec3(14f, 0f, 18.3f), Vec3(-7f, 3.24f, 0f), Vec3(7f, 3.24f, 0f)
             ),
             worldBounds = wb
         )
@@ -1139,8 +1271,8 @@ object MapBuilder {
                 Vec3(-24.5f, 0f, 0f), Vec3(24.5f, 0f, 0f), Vec3(-12f, 0f, -8f), Vec3(12f, 0f, 8f)
             ),
             coverPoints = listOf(
-                Vec3(-6.5f, 0f, -6.5f), Vec3(6.5f, 0f, 6.5f), Vec3(-3.5f, 0f, 3.5f), Vec3(3.5f, 0f, -3.5f),
-                Vec3(-24.5f, 0f, 0f), Vec3(24.5f, 0f, 0f), Vec3(-5f, 3.2f, -14f), Vec3(5f, 3.2f, 14f)
+                Vec3(-6.5f, 0f, -6.5f), Vec3(6.5f, 0f, 6.5f), Vec3(-3.8f, 0f, 3.8f), Vec3(3.8f, 0f, -3.8f),
+                Vec3(-24.5f, 0f, -1.2f), Vec3(24.5f, 0f, -1.2f), Vec3(-5f, 3.2f, -14f), Vec3(5f, 3.2f, 14f)
             ),
             worldBounds = wb
         )
